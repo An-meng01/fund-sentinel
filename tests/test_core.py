@@ -13,14 +13,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from fundmon.calc import drawdown_from_high, valuation_multiplier  # noqa: E402
-from fundmon.config import load_config  # noqa: E402
-from fundmon.db import Database  # noqa: E402
-from fundmon.fetch.danjuan import _norm_date, _to_pct  # noqa: E402
-from fundmon.fetch.eastmoney import parse_pingzhong  # noqa: E402
-from fundmon.radar import build_radar  # noqa: E402
-from fundmon.report import build_report  # noqa: E402
-from fundmon.rules import run_rules  # noqa: E402
+from backend.calc import drawdown_from_high, valuation_multiplier  # noqa: E402
+from backend.config import load_config  # noqa: E402
+from backend.db import Database  # noqa: E402
+from backend.fetch.danjuan import _norm_date, _to_pct  # noqa: E402
+from backend.fetch.eastmoney import parse_pingzhong  # noqa: E402
+from backend.radar import build_radar  # noqa: E402
+from backend.report import build_report  # noqa: E402
+from backend.rules import run_rules  # noqa: E402
 
 
 def _write(path: Path, text: str) -> None:
@@ -102,7 +102,7 @@ class TestFetchParsing(unittest.TestCase):
         self.assertIsNone(rows[2][2])  # ACC 表没有这一天的数据
 
     def test_parse_pingzhong_invalid(self):
-        from fundmon.fetch.eastmoney import FetchError
+        from backend.fetch.eastmoney import FetchError
 
         with self.assertRaises(FetchError):
             parse_pingzhong("var nothing = 1;")
@@ -284,8 +284,8 @@ class TestRules(unittest.TestCase):
             self.assertIn(needle, md)
 
     def test_multi_platform_and_in_transit(self):
-        from fundmon.calc import portfolio_snapshot
-        from fundmon.config import load_config as _load
+        from backend.calc import portfolio_snapshot
+        from backend.config import load_config as _load
 
         holdings = [
             {"code": "A1", "name": "支付宝债基", "category": "bond", "shares": 100, "cost": 100},
@@ -321,7 +321,7 @@ class TestRules(unittest.TestCase):
         for needle in ["平台分布", "支付宝 100.00 元（1 只", "天天基金 160.00 元（2 只", "其中在途金额", "70.00 元", "天天基金（在途 50.00）", "| 平台 |"]:
             self.assertIn(needle, md)
 
-        from fundmon.web import build_dashboard_data
+        from backend.web import build_dashboard_data
 
         data = build_dashboard_data(db, cfg, include_nav=False)
         self.assertEqual(data["total"]["in_transit"], 70.0)
@@ -345,7 +345,7 @@ class TestWeb(unittest.TestCase):
                 {"index_code": "SZ399975", "date": "2026-12-23", "name": "证券公司", "pe": 11.0, "pb": 1.1, "pe_pct": 0.01, "pb_pct": 0.05, "dividend_yield": 0.025, "eva_type": "low", "source": "test"},
             ]
         )
-        from fundmon.rules import run_rules
+        from backend.rules import run_rules
 
         run_rules(self.db, load_config(self.tmp), "2026-12-23")
 
@@ -354,8 +354,8 @@ class TestWeb(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_dashboard_data_and_static_html(self):
-        from fundmon.config import load_config
-        from fundmon.web import BOOT_TOKEN, INDEX_FILE, build_dashboard_data, render_dashboard, write_dashboard_static
+        from backend.config import load_config
+        from backend.web import BOOT_TOKEN, INDEX_FILE, build_dashboard_data, render_dashboard, write_dashboard_static
 
         self.assertTrue(INDEX_FILE.exists(), "前端 index.html 应随包存在")
         cfg = load_config(self.tmp)
@@ -392,7 +392,7 @@ class TestWeb(unittest.TestCase):
         import urllib.request
         from http.server import ThreadingHTTPServer
 
-        from fundmon.web import make_handler
+        from backend.web import make_handler
 
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.tmp))
         port = httpd.server_address[1]

@@ -41,7 +41,7 @@ def build_radar(db, cfg: Config, top_n: int | None = None, max_percentile: float
 
 def radar_table(items: list[dict]) -> str:
     if not items:
-        return "_暂无估值数据，请先执行 `python -m fundmon update`。_"
+        return "_暂无估值数据，请先执行 `python -m backend update`。_"
     lines = [
         "| 排名 | 指数 | 代码 | PE | PB | PE分位 | PB分位 | 股息率 | 蛋卷状态 | 持仓关联 |",
         "|---:|---|---|---:|---:|---:|---:|---:|---|---|",

@@ -1,8 +1,8 @@
 """本地 Web 看板：内置 HTTP 服务 + 单页前端（无第三方依赖）。
 
 用法：
-    python -m fundmon serve        # 启动看板并自动打开浏览器 http://127.0.0.1:8765/
-    python -m fundmon dashboard    # 只生成静态快照 reports/dashboard.html（双击可看，无操作按钮）
+    python -m backend serve        # 启动看板并自动打开浏览器 http://127.0.0.1:8765/
+    python -m backend dashboard    # 只生成静态快照 reports/dashboard.html（双击可看，无操作按钮）
 
 接口：
     GET  /                 单页看板（HTML，CSS/JS 全部内联）
@@ -28,8 +28,9 @@ from .db import Database
 from .radar import EVA_LABELS, build_radar
 from .report import ACTION_LABELS, RULE_NAMES
 
-WEB_DIR = Path(__file__).resolve().parent / "web"
-INDEX_FILE = WEB_DIR / "index.html"
+# 前端单页位于仓库根目录的 frontend/，与后端代码物理分离
+FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+INDEX_FILE = FRONTEND_DIR / "index.html"
 BOOT_TOKEN = "__BOOT_DATA__"
 NAV_POINTS_STATIC = 250
 

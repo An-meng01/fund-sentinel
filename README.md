@@ -22,7 +22,7 @@
 | [MoonlitFlee/fund-smart-dca-monitor](https://github.com/MoonlitFlee/fund-smart-dca-monitor) | 智能定投监控、有回测意识 | 作者自己的回测结论是"花哨定投未必跑赢普通定投"，提醒我们规则要少而稳；功能较单一 |
 | [cindylui479-create/valuation-monitor](https://github.com/cindylui479-create/valuation-monitor) | 指数估值监控、低位提醒 | 仅估值监控，没有持仓成本、止盈、再平衡 |
 
-**结论**：这个场景真正需要的是「持仓成本 + 指数估值分位 + 少量确定性规则 + 本地定时跑」。与其搬一个重系统再删改，不如吸收上述项目的设计（估值分位驱动定投、配置再平衡、止盈阶梯、可回测的状态机规则），写一个你能读得懂、改得动的小工具。完整设计见 [`docs/DESIGN.md`](docs/DESIGN.md)。
+**结论**：这个场景真正需要的是「持仓成本 + 指数估值分位 + 少量确定性规则 + 本地定时跑」。与其搬一个重系统再删改，不如吸收上述项目的设计（估值分位驱动定投、配置再平衡、止盈阶梯、可回测的状态机规则），写一个你能读得懂、改得动的小工具。完整文档见 [`docs/`](docs/)（产品、架构、数据库、接口、决策、路线图与架构审查）。
 
 ---
 
@@ -35,10 +35,10 @@
 | **账户概览** | 按最新净值计算每只基金市值、累计净投入成本、浮动盈亏与收益率；按五大类（债券 / A股宽基 / A股卫星 / 海外QDII / 黄金）汇总 |
 | **五类规则信号** | ① 估值定投倍数 ② 止盈阶梯（状态机） ③ 大类再平衡 ④ 回撤+估值加仓 ⑤ 单只仓位上限 |
 | **每日日报** | 生成 `reports/daily-YYYY-MM-DD.md`：账户概览、今日信号、配置 vs 目标、定投倍数表、持仓明细、低位指数雷达 |
-| **本地 Web 看板** | `python -m fundmon serve` 启动后浏览器打开 `http://127.0.0.1:8765/`：KPI、配置环形图、信号卡片、可排序/搜索持仓表、净值走势（悬停看每日净值）、定投倍数、低位雷达，页面上有「一键更新 / 抓净值 / 跑规则 / 生成报告」按钮，支持深色模式 |
+| **本地 Web 看板** | `python -m backend serve` 启动后浏览器打开 `http://127.0.0.1:8765/`：KPI、配置环形图、信号卡片、可排序/搜索持仓表、净值走势（悬停看每日净值）、定投倍数、低位雷达，页面上有「一键更新 / 抓净值 / 跑规则 / 生成报告」按钮，支持深色模式 |
 | **低位雷达** | 扫描全部指数，按 PE 分位从低到高排序；`--low` 只看低于低估阈值的，每天自动更新 |
 | **推送** | 可选：飞书自定义机器人 webhook（默认关闭，不填不发） |
-| **每日流水线** | `python -m fundmon daily` 一键完成 抓取 → 规则 → 报告 → 推送，适合挂 Windows 任务计划 |
+| **每日流水线** | `python -m backend daily` 一键完成 抓取 → 规则 → 报告 → 推送，适合挂 Windows 任务计划 |
 
 ---
 
@@ -80,15 +80,15 @@ copy config\funds.example.yaml config\funds.yaml
 ### 3.3 跑起来
 
 ```powershell
-python -m fundmon status      # 看配置、数据库、最新净值日期
-python -m fundmon update      # 抓取全部持仓基金净值 + 全市场指数估值（约 40 秒）
-python -m fundmon check       # 跑规则，把今天的信号写入数据库
-python -m fundmon report      # 生成 reports/daily-YYYY-MM-DD.md
-python -m fundmon radar       # 打印 PE 分位最低的 12 个指数
-python -m fundmon radar --low # 只看低于低估阈值（默认 30%）的指数，最多 20 条
-python -m fundmon daily       # 一条龙：update → check → report → push
-python -m fundmon serve       # 启动本地 Web 看板并自动打开浏览器（127.0.0.1:8765）
-python -m fundmon dashboard   # 只生成离线快照 reports/dashboard.html（双击可看）
+python -m backend status      # 看配置、数据库、最新净值日期
+python -m backend update      # 抓取全部持仓基金净值 + 全市场指数估值（约 40 秒）
+python -m backend check       # 跑规则，把今天的信号写入数据库
+python -m backend report      # 生成 reports/daily-YYYY-MM-DD.md
+python -m backend radar       # 打印 PE 分位最低的 12 个指数
+python -m backend radar --low # 只看低于低估阈值（默认 30%）的指数，最多 20 条
+python -m backend daily       # 一条龙：update → check → report → push
+python -m backend serve       # 启动本地 Web 看板并自动打开浏览器（127.0.0.1:8765）
+python -m backend dashboard   # 只生成离线快照 reports/dashboard.html（双击可看）
 ```
 
 ### 3.3.1 Web 看板怎么用（不想碰终端就看这里）
@@ -122,7 +122,7 @@ python -m fundmon dashboard   # 只生成离线快照 reports/dashboard.html（�
 
 ```powershell
 # 每天 21:20 自动跑一次（此时 A 股净值已更新；QDII 为 T+1，会在次日补上）
-schtasks /Create /SC DAILY /ST 21:20 /TN "FundSentinel" /TR "cmd /c cd /d E:\fund_platform && python -m fundmon daily >> logs\daily.log 2>&1"
+schtasks /Create /SC DAILY /ST 21:20 /TN "FundSentinel" /TR "cmd /c cd /d E:\fund_platform && python -m backend daily >> logs\daily.log 2>&1"
 schtasks /Run /TN "FundSentinel"     # 立即测试一次
 schtasks /Query /TN "FundSentinel" /V /FO LIST
 ```
@@ -136,7 +136,7 @@ powershell -ExecutionPolicy Bypass -File scripts\register_task.ps1
 **方式 B：手动 / 其他机器**
 
 ```bash
-python -m fundmon daily
+python -m backend daily
 ```
 
 > 建议：A 股交易日 20:30 后跑，QDII 净值第二天才公布；周末和节假日重复跑同一天的数据不会产生重复信号（唯一约束去重）。
@@ -207,7 +207,7 @@ notify:
   send_when_no_signal: false   # 无信号是否也推送（默认否，只在有触发时提醒）
 ```
 
-3. 测试：`python -m fundmon push`。
+3. 测试：`python -m backend push`。
 
 > 安全提示：webhook 相当于发消息的钥匙，入库/截图时请打码。`settings.yaml` 里的 webhook 默认为空。
 
@@ -237,32 +237,47 @@ notify:
 
 ```
 fund_platform/
-├── config/
-│   ├── funds.example.yaml   # 持仓模板（份额/成本置 0）
-│   ├── funds.yaml           # 你的真实持仓（.gitignore，不入库）
-│   ├── rules.yaml           # 五类规则
-│   └── settings.yaml        # 路径、估值阈值、抓取、推送
-├── fundmon/
-│   ├── cli.py               # python -m fundmon 各子命令
-│   ├── config.py            # YAML 加载 + 默认值合并
-│   ├── db.py                # SQLite 表结构与读写
-│   ├── calc.py              # 市值/盈亏/配置/回撤/倍数
-│   ├── rules.py             # 五个规则 + 冷却期 + 状态机
-│   ├── radar.py             # 低位指数雷达
-│   ├── report.py            # Markdown 日报
-│   ├── notify.py            # 飞书推送
-│   ├── web.py               # 本地 Web 看板服务与 JSON 接口
-│   ├── web/index.html       # 单页前端（CSS/JS 全内联，无外部依赖）
+├── AGENTS.md                  # AI/开发者必须遵守的项目开发规范
+├── docs/
+│   ├── PRODUCT.md             # 产品需求与数据口径
+│   ├── ARCHITECTURE.md        # 技术架构与分层
+│   ├── DATABASE.md            # SQLite 表结构与读写约定
+│   ├── API.md                 # HTTP 接口与 CLI 契约
+│   ├── DECISIONS.md           # 重要技术决策（ADR）
+│   ├── ROADMAP.md             # 开发路线图与验收标准
+│   └── ARCHITECTURE_REVIEW.md # 架构劣化审查机制与记录
+├── project-memory/
+│   ├── CURRENT_STATE.md       # 当前项目状态
+│   ├── TASKS.md               # 待办事项与待确认事项
+│   ├── CHANGELOG.md           # 开发变更记录
+│   └── HANDOFF.md             # 对话交接文件
+├── backend/                   # Python 后端包（python -m backend ...）
+│   ├── cli.py                 # 命令行入口与任务编排
+│   ├── config.py              # YAML 加载 + 默认值合并
+│   ├── db.py                  # SQLite 表结构与读写
+│   ├── calc.py                # 市值/盈亏/配置/回撤/倍数
+│   ├── rules.py               # 五个规则 + 冷却期 + 状态机
+│   ├── radar.py               # 低位指数雷达
+│   ├── report.py              # Markdown 日报
+│   ├── notify.py              # 飞书推送
+│   ├── web.py                 # 本地 Web 看板服务与 JSON 接口
 │   └── fetch/
-│       ├── eastmoney.py     # 天天基金净值
-│       └── danjuan.py       # 蛋卷指数估值
+│       ├── eastmoney.py       # 天天基金净值
+│       └── danjuan.py         # 蛋卷指数估值
+├── frontend/
+│   └── index.html             # 单页前端（CSS/JS 全内联，无外部依赖）
+├── config/
+│   ├── funds.example.yaml     # 持仓模板（份额/成本置 0）
+│   ├── funds.yaml             # 你的真实持仓（.gitignore，不入库）
+│   ├── rules.yaml             # 五类规则
+│   └── settings.yaml          # 路径、估值阈值、抓取、推送
 ├── scripts/
-│   ├── daily.bat            # Windows 每日执行脚本
-│   ├── start_dashboard.bat  # 双击启动 Web 看板
-│   └── register_task.ps1    # 注册任务计划
-├── tests/test_core.py       # 13 个离线单元测试（含 Web 接口）
-├── docs/DESIGN.md           # 设计与演进
-├── data/, reports/, logs/   # 运行时生成（均不入库）
+│   ├── daily.bat              # Windows 每日执行脚本
+│   ├── start_dashboard.bat    # 双击启动 Web 看板
+│   └── register_task.ps1      # 注册任务计划
+├── tests/test_core.py         # 14 个离线单元测试（含 Web 接口）
+├── data/, reports/, logs/     # 运行时生成（均不入库）
+└── README.md
 ```
 
 ---
@@ -270,24 +285,23 @@ fund_platform/
 ## 8. 开发与测试
 
 ```powershell
-python -m unittest discover -s tests -v   # 13 个离线测试，不访问网络（含 Web 接口）
-python -m fundmon daily                   # 端到端跑一遍
+python -m unittest discover -s tests -v   # 14 个离线测试，不访问网络（含 Web 接口）
+python -m backend daily                   # 端到端跑一遍
 ```
 
-SQLite 表：`nav`（净值）、`index_eva`（估值快照）、`signal`（信号，`UNIQUE(date, rule_id, fund_code, action)` 去重）、`rule_state`（规则状态/冷却）、`run_log`（运行日志）。
+SQLite 表：`nav`（净值）、`index_eva`（估值快照）、`signal`（信号，`UNIQUE(date, rule_id, fund_code, action)` 去重）、`rule_state`（规则状态/冷却）、`run_log`（运行日志）。详见 [`docs/DATABASE.md`](docs/DATABASE.md)。
+
+> 后续 AI 协作：先读 [`AGENTS.md`](AGENTS.md)、[`project-memory/HANDOFF.md`](project-memory/HANDOFF.md) 与相关 `docs/`；每次完成任务后同步更新 `project-memory/`。
 
 ---
 
 ## 9. 路线图
 
 - [x] v0.1 净值/估值抓取、SQLite、账户概览、五类规则、日报、低位雷达、飞书推送（可选）
-- [ ] v0.2 历史信号回测（对 `valuation_dca` / `take_profit` 做 2018 年以来滚动验证）
-- [ ] v0.2 指数分位自建历史序列（从每日快照计算滚动 5 年分位，降低对蛋卷分位口径的依赖）
-- [ ] v0.3 交易流水导入（CSV/支付宝账单）自动更新份额与成本，替代手改 YAML
-- [ ] v0.3 周报/月报汇总、加仓预算分配器（给定每月新增金额，按规则自动拆到各基金）
 - [x] v0.4 本地 Web 看板（原生 HTML/CSS/JS + Python 内置 HTTP 服务，含离线静态快照，不引入重后端）
 - [x] v0.5 多平台持仓与在途金额：`platform`（支付宝 / 天天基金）筛选与分组统计，`in_transit` 计入市值但不随净值波动
-- [ ] v0.6 前端增强：交易记录录入、预算分配可视化、历史报告在线浏览
+- [x] v0.6 工程架构与协作文档体系（backend/frontend 分离、`docs/`、`project-memory/`、`AGENTS.md`、架构审查机制）
+- [ ] 后续版本（技术债清理、交易流水导入、回测与自建分位、资金预算分配、前端增强）见 [`docs/ROADMAP.md`](docs/ROADMAP.md) 与 [`project-memory/TASKS.md`](project-memory/TASKS.md)
 
 ---
 

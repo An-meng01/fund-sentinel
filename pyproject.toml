@@ -13,10 +13,9 @@ authors = [{ name = "An-meng01" }]
 dependencies = ["PyYAML>=6.0"]
 
 [project.scripts]
-fundmon = "fundmon.cli:main"
+fundmon = "backend.cli:main"
 
+# 后端代码位于 backend/ 包；前端单页（frontend/index.html）与 config/、scripts/ 留在仓库根目录，
+# 本项目按仓库根目录直接运行（python -m backend ...），不面向 PyPI 分发。
 [tool.setuptools.packages.find]
-include = ["fundmon*"]
-
-[tool.setuptools.package-data]
-fundmon = ["web/*.html"]
+include = ["backend*"]

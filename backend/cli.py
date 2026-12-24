@@ -1,4 +1,4 @@
-"""命令行入口：python -m fundmon <command>。
+"""命令行入口：python -m backend <command>。
 
 命令：
   update   拉取持仓基金净值 + 蛋卷指数估值快照
@@ -142,8 +142,8 @@ def cmd_daily(db: Database, cfg) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="python -m fundmon", description="基金哨兵 Fund Sentinel：本地基金估值监控与买卖提示")
-    p.add_argument("--root", default=None, help="项目根目录（默认 fundmon 包所在目录）")
+    p = argparse.ArgumentParser(prog="python -m backend", description="基金哨兵 Fund Sentinel：本地基金估值监控与买卖提示")
+    p.add_argument("--root", default=None, help="项目根目录（默认仓库根目录）")
     p.add_argument("--version", action="version", version=f"fundmon {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("update", help="拉取净值与指数估值")
