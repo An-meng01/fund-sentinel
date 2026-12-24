@@ -1,7 +1,7 @@
 # 技术架构（ARCHITECTURE）
 
-> 当前版本：v0.12.0（组合分析/体检 + 数据状态 + 备份恢复 + 策略 what-if/仓位上限约束 + 前端源拆分与分析页）
-> 说明：在 v0.11 逐只策略 2.0 基础上，新增 `analytics.py / status.py / backup.py`，`strategy.py` 买入口径加入合并仓位上限与 `what_if`，`rules.py` 网格按逐只 `max_weight` 约束，`dashboard.py` 改为内联 `frontend/` 拆分源文件并注入分析/状态数据
+> 当前版本：v0.13.0（基金详情页：`#/fund/<code>` 子路由、基本信息、完整策略、近一年净值 SVG 与计划/信号/交易）
+> 说明：在 v0.12 组合分析/数据状态/备份/策略 what-if 与前端源拆分基础上，纯前端新增基金详情页并复用 `/api/overview` 与 `/api/nav`；无新增后端接口或数据库表
 > 更新日期：2026-12-24
 > 相关文档：`DATABASE.md`、`API.md`、`DECISIONS.md`、`ARCHITECTURE_REVIEW.md`
 
@@ -173,7 +173,7 @@ fund_platform/
 ### 4.3.1 前端多展示页（v0.10）
 
 - 顶部 `.top-shell` 吸顶：品牌栏 + `<nav class="pagetabs">` 展示页，v0.10 为五页（总览 / 持仓 / 策略 / 交易 / 定投），v0.12 增加「分析」共六页；采用成熟看板常见的「顶部一级导航 + 当前页高亮下划线 + 数量徽标 + 每页独立 URL」模式（参考 Material Design Tabs / NN/g 标签规范）。
-- 页内 hash 路由：`#/overview`、`#/analysis`、`#/holdings`、`#/strategy`、`#/trade`、`#/dca`；非法 hash 或离线快照访问交易/定投页会自动回退 `#/overview`；切换时同步 `body[data-page]`、页面标题、`aria-current` 与滚动位置。
+- 页内 hash 路由：`#/overview`、`#/analysis`、`#/holdings`、`#/strategy`、`#/trade`、`#/dca`，以及 v0.13 的基金详情子路由 `#/fund/<code>`；非法 hash 或离线快照访问交易/定投页会自动回退 `#/overview`；切换时同步 `body[data-page]`、页面标题、`aria-current` 与滚动位置。详情页为独立子路由（不属于顶部一级标签），记录来源页用于返回，默认回持仓。
 - 卡片通过 `data-page` 归属展示页（CSS 按 `body[data-page]` 显隐），保留全部既有 DOM ID 与渲染函数；交易/定投页隐藏侧列占满整行，解决单页卡片堆叠与表格横向拥挤。切回总览时在下一帧重绘净值 canvas，避免隐藏期间 `clientWidth=0` 导致图表尺寸错误；移动端标签栏横向滚动。
 
 ### 4.3.2 技术审计修复（v0.10.1）
@@ -213,6 +213,14 @@ fund_platform/
 - **策略 what-if 与仓位上限（`strategy.py` / `rules.py`）**：策略买入金额若配置了显式 `max_weight`（或主动基金）则受同基金合并剩余空间约束，超出部分按剩余空间削减；空间不足 1 元转为 `hold`“接近仓位上限，暂不买入”，金额归零并保留条件。每只基金输出 `what_if`（`actionable/delta_pct/weight_before|after/group_weight_before|after/max_weight/cap_room_after/budget_remaining_before|after/will_exceed_cap`）。`rule_grid` 逐只 `max_weight` 优先于全局 `position_cap`，部分买入按剩余空间削减并在信号中说明，无剩余空间不写入 `open_levels`、不产生幽灵卖出。
 - **前端源拆分与分析页**：`frontend/index.html` 只保留结构、`/*__STYLE__*/`、`/*__APP__*/` 与 `window.__BOOT__ = __BOOT_DATA__;`；`dashboard.render_dashboard` 读取 `styles.css` 与 `app.js` 内联替换，离线快照仍是单文件。新增分析页四张卡片（组合体检、收益与风险回溯 canvas + 6m/1y/3y 切换 + 悬停、集中度与配置观察、数据状态与备份）、跨页顶部 `#dataStatusBar`、策略卡执行后 `what-if` 行；`IS_LIVE=false` 时隐藏备份下载按钮。图表在切页/切周期/主题变化/窗口 resize 时重绘。
 
+### 4.3.5 基金详情页（v0.13）
+
+- **入口与路由**：持仓表整行（`tr[data-fund-code]` 委托点击，内嵌基金名链接保留键盘可达）、策略卡基金名、交易流水与定投计划基金名均为 `#/fund/<code>`；hash 解析拆出 `{page:'fund', code}`，`fundReturn` 记录进入前页面，返回链接回到来源页（直接打开或刷新默认回持仓），顶部标签保持来源页高亮；非法/不存在代码在详情页内显示空态与返回按钮。
+- **数据复用**：不新增后端接口与表结构。详情页直接使用 `/api/overview` 已下发的 `positions`、`strategies`、`dca_plans`、`signals`、`transactions`；净值走势通过 `/api/nav?code=<code>&days=250` 获取（离线快照取 boot 中 `nav_series[code]` 末 250 点），展示区间涨跌/最高/最低/距高点与 SVG 折线。`策略卡 what-if / 触发条件 / 网格档位 / 锚点` 复用 `strategyWhatIfHtml / strategyTriggerHtml / strategyLevelsHtml / strategyAnchorHtml`，避免列表与详情两套口径。
+- **页面结构**：头部 identity（名称、代码、大类、平台、策略角色、跟踪/参考指数、在途标签）与当前动作/金额；6 项 KPI；左侧“投资策略”完整规则（当前理由、what-if、画像、持仓逻辑、观察指标、买入/加仓、止盈/减仓、退出规则、估值口径、触发条件表、网格档位、锚点）+ “净值走势”；右侧“基本信息” + “持仓与预算” + “计划、信号与记录”。缺失策略/缺失估值时有明确空态；主动/债券/黄金分别说明不适用 PE 估值的原因。
+- **样式与可达性**：`body[data-page="fund"]` 隐藏 `.grid` 并显示 `#fundDetailPage`；触发条件以表格化三列卡片显示方向、规则/参考位/距离/约束、金额与状态；移动端单列、KPI 两列、触发行右列换行；详情页事件委托处理“在总览查看完整走势”（设置下拉值、`loadNav` 后跳 `#/overview`）与锚点重设。
+- **测试**：`tests/test_v013.py` 2 例（渲染壳/入口/处理函数标记；详情所需 boot 字段与触发状态）；无头 Chrome 实测实时与离线详情渲染、持仓/策略进入与返回、跳总览选中同一基金、移动端无横向溢出、0 控制台错误。
+
 ### 4.4 离线快照（`dashboard` / `daily`）
 
 `dashboard.write_dashboard_static` 调用 `build_dashboard_data(include_nav=True)`，序列化为 JSON 替换 `render_dashboard` 输出中的 `__BOOT_DATA__`，生成自包含 `reports/dashboard.html`（`render_dashboard` 同时内联 `styles.css` 与 `app.js`）。离线快照不提供写操作：前端依据 `live=false` 隐藏任务按钮、「今日操作」「定投计划」卡片与对应顶部标签，并隐藏分析页「下载备份」按钮，且不发请求；若 hash 指向交易/定投页会回退总览，分析页仍可查看。
@@ -236,7 +244,7 @@ fund_platform/
 - **`dashboard.py`**：`build_dashboard_data(db, cfg, include_nav=False)`、`render_dashboard(boot)`、`write_dashboard_static(db, cfg)`；持有 `FRONTEND_DIR / INDEX_FILE / STYLE_FILE / APP_FILE / BOOT_TOKEN / NAV_POINTS_STATIC`，依赖 `presenters.py`、`strategy.py`、`status.py`、`analytics.py` 与 `frontend/{index.html,styles.css,app.js}`；总览数据包含 `transactions / dca_plans / strategies / strategy_summary / data_status / analytics`；渲染时把 CSS/JS 内联进 `index.html` 占位符。
 - **`tasks.py`**：`TASKS=("update","check","report","dca","daily")`、`_TASK_LOCK`、`run_update`、`run_dca`、`run_check`、`run_report`、`run_daily`、`run_task`、`apply_transaction`、`void_transaction`、`apply_dca_plan`、`update_dca_plan`、`disable_dca_plan`、`reset_grid_anchor`；CLI、Web API、计划任务共用的唯一流水线实现，只返回结构化结果，不打印。
 - **`web.py`**：仅 HTTP 传输层：`make_handler(root)` 与 `serve(...)`；路由调用 `dashboard`、`dca`、`strategy`、`backup`、`tasks`；支持 `GET/POST/PATCH/DELETE` 定投接口、`reset-anchor` 与 `GET /api/backup`，`_read_json` 校验请求体。
-- **`frontend/`**：`index.html`（页面骨架/导航/各展示页结构 + 占位符）、`styles.css`（全部样式）、`app.js`（原生 JS：hash 路由、渲染、canvas 图表、交易/定投/备份交互）；顶部吸顶导航切换总览/分析/持仓/策略/交易/定投六页，卡片以 `data-page` 归属页面并由 CSS 显隐；分析页包含体检、回溯、集中度、数据状态与备份；策略卡显示预算、触发 chip、what-if 与可展开规则；离线快照按 `live=false` 隐藏写入口、交易/定投标签与备份按钮，源文件由 `render_dashboard` 内联后仍为单文件。
+- **`frontend/`**：`index.html`（页面骨架/导航/各展示页与基金详情页结构 + 占位符）、`styles.css`（全部样式）、`app.js`（原生 JS：hash 路由、渲染、canvas 图表、净值 SVG、交易/定投/备份交互）；顶部吸顶导航切换总览/分析/持仓/策略/交易/定投六页，基金详情为 `#/fund/<code>` 子路由，卡片以 `data-page` 归属页面并由 CSS 显隐；分析页包含体检、回溯、集中度、数据状态与备份；策略卡显示预算、触发 chip、what-if 与可展开规则；详情页复用策略渲染辅助函数并支持返回来源页；离线快照按 `live=false` 隐藏写入口、交易/定投标签与备份按钮，源文件由 `render_dashboard` 内联后仍为单文件。
 - **`cli.py`**：12 个子命令：`update / report / check / dca / radar / push / daily / serve / dashboard / status / backup / restore`；只做参数解析、日志初始化与调用 `tasks`/`dashboard`/`radar`/`backup`，并负责控制台输出。
 
 ## 6. 配置与运维
@@ -273,6 +281,7 @@ fund_platform/
 
 架构审查机制见 `docs/ARCHITECTURE_REVIEW.md`（每完成独立功能 / 每 10 提交 / 每 14 天必查）。截至 2026-12-24 v0.8 复查：
 - 已关闭：AR-20261224-1（信号展示重复，现统一由 `presenters.py` 提供）、AR-20261224-2（流水线重复，现统一由 `tasks.py` 提供）。
-- 仍保留 P2：AR-20261224-3（测试覆盖空白：config/db/notify/fetch/CLI 细项；交易账本、定投与 HTTP 流程已补 14 个用例）、AR-20261224-4（前端单文件体量监控，v0.10 增加顶部多页导航、费率字段与自动确认展示后 `frontend/index.html` 为 2,085 行，已超过 1,500 行阈值，需在下一个大改前排期拆分并记录 ADR）。
+- 仍保留 P2：AR-20261224-3（测试覆盖空白：config/db/notify/fetch/CLI 细项；v0.13 总测试已 71 例）；AR-20261224-4 已关闭（v0.12 前端拆为 `index.html + styles.css + app.js`）。
+- v0.13 新增检查项：详情页不新增后端接口/数据表，只复用 `/api/overview` 与 `/api/nav`；策略规则/触发/网格/what-if 渲染函数与策略列表共用；离线快照支持 `#/fund/<code>` 且不发起网络请求；详情页不落个人金额到公开文档/记忆。
 - v0.10 新增检查项：自动确认只通过 `ledger._resolve_pending_buys` 动态推导、不重写流水；手动确认优先且不重复计量；`fee_rate` 仅影响估算份额，成本按实付；`txn.fee_rate` 迁移幂等；前端交易/定投页隐藏侧列，切回总览重绘 canvas；真实流水与费率不在文档记录明细。
 - v0.9 新增检查项：逐只角色/金额只在 `strategy.py` 计算；定投到期写入只走 `dca.py → ledger.add_transaction` 且 `dca_exec` 幂等；限购基金 `dca_limited` 强制无网格；网格锚点人工/自动重设均受保护并保留历史；真实预算 `config/strategy.yaml` 不入库。

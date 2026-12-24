@@ -2,7 +2,7 @@
 
 > 更新日期：2026-12-24
 > 实现位置：`backend/web.py`（HTTP 传输）、`backend/dashboard.py`（视图数据与静态快照）、`backend/tasks.py`（任务编排）、`backend/cli.py`（命令行）
-> 适用版本：v0.12.0（新增 `data_status / analytics` 总览字段、策略 `what_if`、`GET /api/backup` 与 `backup / restore` 命令；既有接口路径不变）
+> 适用版本：v0.13.0（无新增后端接口；前端新增基金详情子路由 `#/fund/<code>`，复用 `/api/overview` 与 `GET /api/nav`；v0.12 的 `data_status / analytics`、策略 `what_if`、`GET /api/backup` 与 `backup / restore` 保持）
 > 前端源码：`frontend/index.html`（骨架）+ `frontend/styles.css` + `frontend/app.js`，`/` 返回三者内联后的单页 HTML。
 
 ## 1. HTTP 服务
@@ -396,7 +396,7 @@
 `python -m backend dashboard`（或 `daily` / Web 触发任务）会调用 `backend/dashboard.py` 的 `write_dashboard_static`，把 `build_dashboard_data(include_nav=True)` 的结果序列化，交给 `render_dashboard` 把 `frontend/styles.css`、`frontend/app.js` 内联进 `frontend/index.html` 并替换 `__BOOT_DATA__`，写入 `reports/dashboard.html`：
 
 - 数据中 `live=false`，额外包含 `nav_series`：`{ "<code>": [{"d": date, "u": unit, "p": daily_pct}, ...] }`，每只基金最近 250 条。
-- 静态快照没有后端进程：页面上的任务按钮、「今日操作」「定投计划」卡片与分析页「下载备份」按钮均隐藏（前端依据 `live=false` 判断）；离线时不会调用 API。分析页（体检/回溯/集中度/数据状态）仍可查看；快照数据中仍包含 `transactions`（最近流水）字段，仅随数据序列化，不在离线页展示写入口。
+- 静态快照没有后端进程：页面上的任务按钮、「今日操作」「定投计划」卡片与分析页「下载备份」按钮均隐藏（前端依据 `live=false` 判断）；离线时不会调用 API。分析页（体检/回溯/集中度/数据状态）与基金详情页（`#/fund/<code>`，走势取 boot `nav_series[code]`）仍可查看；快照数据中仍包含 `transactions`（最近流水）字段，仅随数据序列化，不在离线页展示写入口。
 - 输出是单文件 HTML（CSS/JS 已内联），不依赖 `frontend/` 下的独立文件；`reports/` 已忽略，不入库。
 
 ## 3. 命令行接口（CLI）
