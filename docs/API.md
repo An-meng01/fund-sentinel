@@ -2,7 +2,7 @@
 
 > 更新日期：2026-12-24
 > 实现位置：`backend/web.py`（HTTP 传输）、`backend/dashboard.py`（视图数据与静态快照）、`backend/tasks.py`（任务编排）、`backend/cli.py`（命令行）
-> 适用版本：v0.5
+> 适用版本：v0.8（交易流水 / 今日操作录入）
 
 ## 1. HTTP 服务
 
@@ -23,8 +23,11 @@
 |---|---|---|
 | GET | `/` 或 `/index.html` | 返回注入 boot 占位符的前端单页 `frontend/index.html`（CSS/JS 内联） |
 | GET | `/favicon.ico` | 204 No Content |
-| GET | `/api/overview` | 看板总览数据（实时组装） |
+| GET | `/api/overview` | 看板总览数据（实时组装，含最近 30 笔操作记录 `transactions`） |
 | GET | `/api/nav?code=<基金代码>&days=<N>` | 单只基金近 N 个交易日净值序列 |
+| GET | `/api/transactions?limit=<N>` | 最近交易流水（默认 30，范围 1~500） |
+| POST | `/api/transactions` | 记录一笔操作，写入账本并自动刷新规则信号、日报与看板 |
+| DELETE | `/api/transactions/<id>` | 撤销（作废）一笔操作并自动刷新分析 |
 | POST | `/api/run` | 触发后台任务（`update` / `check` / `report` / `daily`） |
 | 其他 | 任意未知路径 | 404 `{"ok": false, "message": "not found"}` |
 
@@ -74,6 +77,12 @@
        "eva_type": "low", "eva_label": "低估", "is_tracked": false}
     ],
     "thresholds": {"low": 0.30, "high": 0.70, "band": 0.05},
+    "transactions": [
+      {"id": 1, "date": "2026-01-02", "code": "000001", "name": "示例基金A",
+       "platform": "alipay", "platform_label": "支付宝", "kind": "buy", "kind_label": "加仓/买入",
+       "amount": 100.0, "shares": 0.0, "price": null, "note": "定投扣款",
+       "realized_pnl": null, "pending": true, "created_at": "2026-01-02 21:30:00"}
+    ],
     "disclaimer": "……"
   }
 }
@@ -87,7 +96,7 @@
 | `generated_at` | 数据组装时间（本地时间） |
 | `dates.nav / eva / report` | 最新净值日 / 最新估值日 / 报告日期（默认取最新净值日） |
 | `missing_nav` | 无任何净值记录的持仓基金代码列表 |
-| `total` | 全账户：市值 `value`、累计净投入 `cost`、浮盈亏 `pnl`、收益率 `ret`（小数）、持仓只数、当日信号数、在途金额 `in_transit` |
+| `total` | 全账户：市值 `value`、持仓成本 `cost`（含在途，按账本重放后的剩余成本）、浮盈亏 `pnl`、收益率 `ret`（小数，成本 ≤ 0 时为 `null`）、持仓只数、当日信号数、在途金额 `in_transit` |
 | `platforms[]` | 按平台聚合，按市值降序：`key / label / value / cost / pnl / count` |
 | `categories[]` | 大类配置：当前市值/占比/目标占比/偏离/状态（超配/低配/均衡/未设目标）/盈亏；偏离超过 `thresholds.band`（默认 0.05）才判超配/低配 |
 | `positions[]` | 持仓明细（按估算市值降序）；`market_value` 含 `in_transit`；无净值时 `market_value/pnl/ret` 可能为 `null`；`shares` 为已确认份额，不含在途 |
@@ -96,6 +105,7 @@
 | `radar[]` | 全部指数估值按 `pe_pct` 升序（最多 500 条用于前端过滤），`is_tracked` 表示与某只持仓的 `tracked_index` 关联 |
 | `thresholds` | `low` / `high` 估值分位阈值、`band` 再平衡偏离带 |
 | `disclaimer` | `settings.report.disclaimer` 免责声明文本 |
+| `transactions[]` | 最近操作记录（默认最多 30 笔，按 `(date, id)` 倒序）；字段见 1.6；持仓数值已按账本重算 |
 
 错误：读取配置/数据库失败 → `500 {"ok": false, "message": "<异常信息>"}`。
 
@@ -144,12 +154,103 @@
 - 执行异常：`500 {"ok": false, "message": "任务执行失败：..."}`。
 - 注意：`daily/update` 涉及外网，可能耗时数十秒；请求为同步阻塞，同一时间只允许一个任务执行（其余等待锁）。
 
+### 1.6 GET `/api/transactions`
+
+查询参数 `limit`：可选，默认 30，服务端钳制到 `[1, 500]`；非法数字按 30 处理。
+
+成功 `200`：
+
+```json
+{
+  "ok": true,
+  "transactions": [
+    {"id": 7, "date": "2026-01-02", "code": "000001", "name": "示例基金A",
+     "platform": "alipay", "platform_label": "支付宝", "kind": "sell", "kind_label": "止盈/卖出",
+     "amount": 120.0, "shares": 50.0, "price": null, "note": "",
+     "realized_pnl": 16.0, "pending": false, "created_at": "2026-01-02 21:31:00"}
+  ]
+}
+```
+
+- `kind`：`buy` 加仓/买入、`confirm` 在途确认、`sell` 止盈/卖出、`dividend` 现金分红、`reinvest` 红利再投。
+- `pending=true` 表示加仓未确认份额、金额仍在途；`realized_pnl` 仅卖出流水可能有值（按移动加权平均成本计算），其余为 `null`。
+- 已撤销（`voided=1`）的记录不返回。
+
+### 1.7 POST `/api/transactions`
+
+请求体（`Content-Type: application/json`）：
+
+```json
+{
+  "code": "000001",
+  "kind": "buy",
+  "date": "2026-01-02",
+  "amount": 120.0,
+  "shares": 100.0,
+  "price": null,
+  "note": "测试加仓"
+}
+```
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `code` | 是 | 必须存在于 `config/funds.yaml` 的持仓 |
+| `kind` | 是 | `buy / confirm / sell / dividend / reinvest` |
+| `date` | 否 | `YYYY-MM-DD`，默认今天；不得晚于今天 |
+| `amount` | 视类型 | 四舍五入到 2 位；`buy/confirm/dividend` 必须 > 0；`sell` 可选（实际到手金额）；`reinvest` 可选（配合 `price` 估算份额） |
+| `shares` | 视类型 | 四舍五入到 4 位（卖出/重投/确认后重放取 6 位）；`sell/reinvest` 必须 > 0（或提供金额+净值）；`buy` 份额留空且未提供 `price` 时记为在途；`dividend` 应留空 |
+| `price` | 否 | 确认净值，若填必须 > 0；用于 `buy/confirm/reinvest` 在未填份额时按 `amount ÷ price` 估算份额 |
+| `note` | 否 | 备注文本，最长 200 字 |
+
+各类型口径：
+
+- `buy`：`amount` 为实付（含费）；填 `shares`（或 `amount + price`）→ 份额增加、成本增加；份额留空且未填 `price` → `in_transit += amount`，整笔记为在途。
+- `confirm`：`amount` 为本次确认的在途金额，不能超过当前在途余额（容差 0.01，超过时归一到在途余额）；`shares` 为到账份额（未填可用 `amount ÷ price` 估算）；在途减少、份额增加，成本不变。
+- `sell`：只能卖已确认份额；按移动加权平均成本减少成本（`cost -= shares × avg`），卖光后 `shares=0`、`cost=in_transit`；`amount` 可选，提供时计算 `realized_pnl = amount - shares × avg`。
+- `dividend`：`cost -= amount`（允许为负），份额不变。
+- `reinvest`：份额增加，成本不变。
+
+成功 `200`：
+
+```json
+{
+  "ok": true,
+  "message": "2026-01-02 示例基金A（000001）加仓/买入：实付 120.00 元，确认 100.0000 份；新信号 0 条，日报与看板已刷新",
+  "transaction": {"id": 8, "date": "2026-01-02", "code": "000001", "kind": "buy", "amount": 120.0, "shares": 100.0, "pending": false, "...": "同 1.6 字段"},
+  "holding": {"code": "000001", "shares": 200.0, "cost": 220.0, "in_transit": 0.0},
+  "refresh": {"new_signals": 0, "signal_date": "2026-01-02", "report": "daily-2026-01-02.md", "dashboard": "dashboard.html"}
+}
+```
+
+- 写入后自动执行：`run_check` → `run_report` → `write_dashboard_static`（不联网抓净值）；与 `/api/run` 共用 `tasks._TASK_LOCK` 串行写库。
+- 业务校验失败（未知基金/类型、负数、超卖、确认金额超过在途、日期非法等）→ `400 {"ok": false, "message": "<中文原因>"}`，不写库。
+- 请求体非法 JSON/非对象 → `400`；内部异常 → `500 {"ok": false, "message": "保存操作失败：..."}`。
+- 写入前会完整重放现有流水+新流水做一致性校验；插入后自检失败会删除该条回滚。
+
+### 1.8 DELETE `/api/transactions/<id>`
+
+- 撤销一笔有效流水（数据库置 `voided=1`，保留审计痕迹），随后自动执行 `run_check → run_report → write_dashboard_static`。
+- 成功 `200`：
+
+```json
+{
+  "ok": true,
+  "message": "已撤销操作 #8（2026-01-02 000001 加仓/买入）；新信号 0 条，日报与看板已刷新",
+  "voided": {"id": 8, "code": "000001", "kind": "buy", "date": "2026-01-02"},
+  "holding": {"code": "000001", "shares": 100.0, "cost": 100.0, "in_transit": 0.0},
+  "refresh": {"new_signals": 0, "signal_date": "2026-01-02", "report": "daily-2026-01-02.md", "dashboard": "dashboard.html"}
+}
+```
+
+- 撤销前会模拟重放剩余流水；若撤销会导致后续卖出超卖或在途确认金额不足，返回 `400`（如 `无法撤销：撤销后会导致后续交易份额不足（...）`），且不修改数据。
+- 记录不存在/已撤销 → `400`；编号非正整数 → `400 {"ok": false, "message": "无效的操作记录编号"}`；内部异常 → `500`。
+
 ## 2. 离线静态快照
 
 `python -m backend dashboard`（或 `daily` / Web 触发任务）会调用 `backend/dashboard.py` 的 `write_dashboard_static`，把 `build_dashboard_data(include_nav=True)` 的结果序列化，替换 `frontend/index.html` 中的 `__BOOT_DATA__`，写入 `reports/dashboard.html`：
 
 - 数据中 `live=false`，额外包含 `nav_series`：`{ "<code>": [{"d": date, "u": unit, "p": daily_pct}, ...] }`，每只基金最近 250 条。
-- 静态快照没有后端进程：页面上的任务按钮不可用（前端依据 `live` 判断）；离线时不会调用 API。
+- 静态快照没有后端进程：页面上的任务按钮与「今日操作」交易录入卡片均隐藏（前端依据 `live=false` 判断）；离线时不会调用 API。快照数据中仍包含 `transactions`（最近流水）字段，仅随数据序列化，不在离线页展示写入口。
 - `reports/` 已忽略，不入库。
 
 ## 3. 命令行接口（CLI）

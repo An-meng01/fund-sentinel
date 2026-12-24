@@ -14,8 +14,9 @@
 | `signal` | `id` 自增；`UNIQUE (date, rule_id, fund_code, action)` | 规则引擎触发的信号 | `run_rules` → `add_signal` |
 | `rule_state` | `PRIMARY KEY (rule_id, key)` | 规则冷却期与状态机（如止盈档位） | `run_rules` → `set_state` |
 | `run_log` | `PRIMARY KEY (task, run_date)` | 每次批处理任务的运行摘要 | `tasks.py`（CLI 与 Web 共用）→ `log_run` |
+| `txn` | `id` 自增；索引 `(code, date)` | 交易流水账本（买入/卖出/分红/红利再投/在途确认与撤销） | `ledger.add_transaction` → `insert_txn`；`ledger.void_transaction` → `void_txn` |
 
-持仓（`shares / cost / platform / in_transit / tracked_index ...`）与规则阈值**不存数据库**，分别来自 `config/funds.yaml` 和 `config/rules.yaml`，由 `backend/config.py` 加载为 `Holding` / dict。这样改配置无需数据库迁移，也避免真实持仓进入可被误提交的 `.db` 之外的第二份文件。
+期初持仓（`shares / cost / platform / in_transit / tracked_index ...`）与规则阈值**不存数据库**，分别来自 `config/funds.yaml` 和 `config/rules.yaml`，由 `backend/config.py` 加载为 `Holding` / dict。`config/funds.yaml` 作为**期初持仓基线**，交易流水不直接改写它；当前有效持仓 = 期初基线 + `txn` 表中未作废流水按 `(date, id)` 升序重放（`backend/ledger.py`）。这样既保留原始的配置可追溯，又能让多笔交易追加与撤销可回放。`txn` 表只存操作流水（不含个人配置快照），但 `data/*.db` 仍被 `.gitignore` 排除、不入库。
 
 ## 2. DDL（与 `backend/db.py: SCHEMA` 保持一致）
 
@@ -72,9 +73,24 @@ CREATE TABLE IF NOT EXISTS run_log (
     created_at TEXT,
     PRIMARY KEY (task, run_date)
 );
+
+CREATE TABLE IF NOT EXISTS txn (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    date TEXT NOT NULL,
+    code TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    amount REAL DEFAULT 0,
+    shares REAL DEFAULT 0,
+    price REAL,
+    note TEXT DEFAULT '',
+    voided INTEGER DEFAULT 0,
+    voided_at TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_txn_code_date ON txn(code, date);
 ```
 
-> 数据库初始化由 `Database.__init__` 执行 `executescript(SCHEMA)`，全部为 `IF NOT EXISTS`，可重复打开；目前没有版本化迁移表（见第 6 节约定）。
+> 数据库初始化由 `Database.__init__` 执行 `executescript(SCHEMA)`，全部为 `IF NOT EXISTS`，可重复打开；`txn` 为 v0.8 新增表，旧库首次打开时自动建表（无破坏性迁移）。
 
 ## 3. 字段口径
 
@@ -149,6 +165,33 @@ CREATE TABLE IF NOT EXISTS run_log (
 
 - 主键 `(task, run_date)`：同一天同一任务重复执行会**覆盖**为最后一次结果（不是追加审计日志）；需要逐次历史时看 `logs/` 文本日志。
 
+### 3.6 `txn` 交易流水
+
+| 字段 | 类型 | 口径 |
+|---|---|---|
+| `id` | INTEGER | 自增主键；重放顺序按 `(date, id)` 升序，同日按录入顺序 |
+| `date` | TEXT | 交易日期 `YYYY-MM-DD`，默认今天，禁止晚于今天 |
+| `code` | TEXT | 基金代码，必须存在于 `config/funds.yaml` 持仓 |
+| `kind` | TEXT | `buy` 加仓/买入、`confirm` 在途确认、`sell` 止盈/卖出、`dividend` 现金分红、`reinvest` 红利再投 |
+| `amount` | REAL | 金额（元，2 位小数）：买入实付（含费）/ 确认在途金额 / 卖出实际到手（可选，0 表示未知）/ 分红金额 / 再投金额（可选） |
+| `shares` | REAL | 份额（4 位小数）：确认/卖出/再投份额；买入留空为 0（若同时给了 `price` 会在录入时按 `amount/price` 估算后写入） |
+| `price` | REAL | 确认净值（可选）；仅用于买入/确认/再投在未填份额时估算份额，卖出/分红为 NULL |
+| `note` | TEXT | 备注，最长 200 字，默认空串 |
+| `voided` | INTEGER | 0 有效 / 1 已撤销（软删除，保留记录；查询只取 `voided=0`） |
+| `voided_at` | TEXT | 撤销时间（本地时间），未撤销为 NULL |
+| `created_at` | TEXT | 录入时间（本地时间 `YYYY-MM-DD HH:MM:SS`） |
+
+**会计口径**（实现于 `backend/ledger.py: replay`）：
+
+- 初始状态来自 `funds.yaml`：`shares / cost / in_transit`；`cost` 包含在途金额。
+- `buy`：`cost += amount`；有份额则 `shares += shares`，无份额则 `in_transit += amount`。
+- `confirm`：`in_transit -= amount`，`shares += shares`，`cost` 不变；`amount` 不得超过在途余额（容差 0.01）。
+- `sell`：按**移动加权平均成本** `avg = (cost - in_transit) / shares` 减少成本 `shares_sold × avg`；卖光后 `shares=0`、`cost=in_transit`；若填了到手金额，`realized_pnl = amount - shares_sold × avg`。
+- `dividend`：`cost -= amount`（允许为负），份额不变。
+- `reinvest`：`shares += shares`，`cost` 不变。
+- 任意流水导致份额/在途为负都会在重放时抛 `LedgerError`；新增前用完整重放预校验，撤销前用剩余流水模拟重放，失败则拒绝撤销。
+- 无任何有效流水时，`effective_holdings` 直接返回 `cfg.holdings` 原对象，保证期初份额小数位与历史快照完全一致。
+
 ## 4. 读写路径与事务
 
 | 操作 | 方法 | 说明 |
@@ -162,6 +205,9 @@ CREATE TABLE IF NOT EXISTS run_log (
 | 信号读取 | `signals(date=None, limit=50) / signal_dates()` | 按 `id DESC` 最新优先 |
 | 状态读写 | `get_state / set_state` | UPSERT，`state_json` 自动 JSON 序列化 |
 | 运行日志 | `log_run` | UPSERT，`detail[:2000]` |
+| 流水写入 | `insert_txn(date, code, kind, amount, shares, price, note)` → `id` | 单条 `INSERT` + `commit` |
+| 流水读取 | `txns(active_only=True)` | 默认只取 `voided=0`，按 `date ASC, id ASC`（重放顺序）；`ledger.list_transactions` 再按倒序取最近 N 条 |
+| 流水撤销 | `void_txn(id)`、`remove_txn(id)` | `void_txn` 置 `voided=1` + `voided_at`（软删除）；`remove_txn` 仅用于插入后自检失败回滚，不对外 |
 
 - 每次写操作立即 `commit()`（自动提交、无长事务）；SQLite 单文件，写入并发由 CLI 单进程 + Web `_TASK_LOCK` 串行保证。
 - `Database` 实现 `__enter__/__exit__`，CLI 与 Web 都使用 `with Database(cfg.db_path) as db:`。
@@ -175,6 +221,7 @@ CREATE TABLE IF NOT EXISTS run_log (
 | `nav` 行数 | 43,398 条（33 只基金全部入库，最新净值 2026-12-23） |
 | `index_eva` | 63 个指数（最新估值日 2026-12-23） |
 | `signal` | 13 条（最新信号日 2026-12-23） |
+| `txn` | 0 条（交易账本初始为空，期初持仓仍来自 `config/funds.yaml`） |
 
 > 以上为本地运行态数据，会随每次 `update` 变化，仅作健康检查参考。
 
