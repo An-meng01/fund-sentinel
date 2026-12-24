@@ -1896,10 +1896,12 @@ window.__BOOT__ = __BOOT_DATA__;
     }
     const sb = $('#badgeStrategy');
     if (sb) {
-      const n = (d.strategies || []).filter((s) => ['buy', 'sell', 'dca'].includes(s.action_kind)).length;
+      const list = d.strategies || [];
+      const n = list.length;
+      const act = list.filter((s) => ['buy', 'sell', 'dca'].includes(s.action_kind)).length;
       sb.hidden = n === 0;
       sb.textContent = String(n);
-      sb.title = `${n} 只基金有买卖/定投动作`;
+      sb.title = `${n} 只基金均有逐只策略建议（其中 ${act} 只有买卖/定投动作）`;
     }
     const tb = $('#badgeTrade');
     if (tb) {

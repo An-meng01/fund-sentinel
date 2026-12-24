@@ -21,11 +21,15 @@
 - **真实策略配置**：`config/strategy.yaml` 已按逐只画像/持仓逻辑/规模/限购信息与保留的网格配置重写（本地忽略，不入库；不记录个人金额/预算到仓库）。
 - **文档**：同步 `docs/{PRODUCT,ARCHITECTURE,API,DECISIONS(D018),ROADMAP}.md`、`README.md` 与 `project-memory/` 四件套。
 
+### Fixed
+
+- **策略标签徽标歧义**：`renderTabBadges` 原先显示“有买卖/定投动作”的数量（买 0 + 卖 3 + 定投 4 = 7），容易被误读为只有 7 条策略；改为显示逐只策略总数（33），悬停提示“33 只基金均有逐只策略建议（其中 7 只有买卖/定投动作）”。策略页内容/筛选不变，仍为 33 张卡片。
+
 ### Verified
 
 - `python -m unittest discover -s tests -q`：51 个用例全部通过（离线，约 6 秒）；`python -m compileall -q backend tests` 通过；前端内联脚本 `node --check` 通过。
 - 真实 `load_config()` 与只读 `build_strategies`：33 只基金均成功生成，动作分布 `sell 3 / dca 4 / review 10 / pause 6 / hold 10 / buy 0`；3 只触发超上限减仓，自定义触发均处于等待/观察状态；真实库未写入。
-- 临时离线看板快照 + 无头浏览器：`consoleErrors: 0`、`markupIntegrity PASS`，33 个策略卡规则详情与预算文案渲染正常。
+- 临时离线看板快照 + 无头浏览器：`consoleErrors: 0`、`markupIntegrity PASS`，33 个策略卡规则详情与预算文案渲染正常；实时接口无头浏览器验证策略标签徽标已显示 33、策略页 33 张卡片。
 
 ## [v0.10.1] — 2026-12-24 — 技术审计修复
 
