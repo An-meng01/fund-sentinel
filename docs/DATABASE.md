@@ -164,7 +164,7 @@ CREATE INDEX IF NOT EXISTS idx_dca_exec_plan ON dca_exec(plan_id, date);
 | `date` | TEXT | 信号日期，默认取持仓基金最新净值日期的最大值；可用 `check --date` 覆盖 |
 | `rule_id` | TEXT | 规则 ID：`valuation_dca` / `grid` / `active_review` / `take_profit` / `rebalance` / `position_cap` |
 | `fund_code` | TEXT | 基金代码；大类再平衡信号用 `cat:<category>`（如 `cat:bond`） |
-| `action` | TEXT | 动作码，如 `dca_1.5x`、`grid_buy_l1` / `grid_sell_l1`、`active_review_drawdown`、`active_trim`、`take_profit_t1`、`rebalance_buy`、`rebalance_sell`、`position_cap` |
+| `action` | TEXT | 动作码，如 `dca_1.5x`、`grid_buy_l1` / `grid_sell_l1`、`active_review_drawdown`、`active_cap_alert`（v0.13.2，超上限提醒；旧 `active_trim` 保留兼容）、`take_profit_t1`、`rebalance_buy`、`rebalance_sell`、`position_cap` |
 | `message` | TEXT | 面向用户的中文提示语（含金额/比例/理由） |
 | `status` | TEXT | 默认 `new`，当前未做已读/处理状态流转 |
 | `created_at` | TEXT | 本地时间 `YYYY-MM-DD HH:MM:SS` |

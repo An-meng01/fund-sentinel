@@ -153,6 +153,17 @@
 
 **验收（已达成 2026-12-24）**：72 个离线测试全部通过；实时/离线详情页无头 Chrome 验证 action 为“按计划等待触发”、触发明细、MA20/MA60 与 2 条触发线均渲染，移动端无横向溢出、`consoleErrors: 0`。
 
+### v0.13.2 仓位上限仅提醒 + 显式预算口径 + 网格同步（2026-12-24 已完成）
+
+- [x] 所有角色取消超上限自动减仓：`max_weight` 只输出独立 `position_alert`，不覆盖主动作、不阻断/截断买入
+- [x] 预算只认显式 `budget_yuan`（`budget_basis="cost"`）；未配置时 `budget_basis="none"`、预算字段为 `None`、触发不被上限截断
+- [x] `rule_grid` 不再按 `max_weight`/全局 `position_cap` 拦截或削减档位，只保留估值与止盈冲突约束；`position_cap` 独立提醒；`active_cap_alert` 标签替代旧 `active_trim`
+- [x] 前端预算不足文案改为“当前策略预算不足”；日报口径同步
+- [x] 更新测试，总 75 例通过；同步 API/ARCHITECTURE/PRODUCT/DATABASE/README/DECISIONS D022 与项目记忆
+- [x] 版本号 `0.13.1 → 0.13.2`
+
+**验收（已达成 2026-12-24）**：75 个离线测试全部通过；`node --check frontend/app.js`、`python -m compileall -q backend tests` 通过。
+
 ### v0.14 回测与自建分位
 
 - [ ] 历史信号回测：按交易日向前重放 `run_rules`，对 `valuation_dca` / `grid` / `take_profit` / `active_review` 输出信号次数与后续收益，和普通定投基线比较
