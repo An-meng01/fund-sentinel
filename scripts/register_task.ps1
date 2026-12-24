@@ -1,4 +1,4 @@
-# 注册 Windows 每日定时任务：每天 21:20 运行 scripts\daily.bat
+﻿# 注册 Windows 每日定时任务：每天 21:20 运行 scripts\daily.bat
 # 用法：powershell -ExecutionPolicy Bypass -File scripts\register_task.ps1
 # 可选参数：-At "21:20"  -Name "FundSentinel"  -Remove
 
