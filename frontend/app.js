@@ -30,24 +30,25 @@
     anaHover: null,
     anaGeom: null,
     backupBusy: false,
+    fundCode: null,
+    fundReturn: 'holdings',
+    fundNavReq: 0,
+    fundNavLoading: null,
     nav: { code: null, days: 250, series: [], hover: null, geom: null, reqId: 0 },
     taskRunning: false
   };
 
-  /* ============ 顶部多页导航（hash 路由） ============ */
+  /* ============ 顶部多页导航（hash 路由，含基金详情 #/fund/<code>） ============ */
   const PAGE_META = {
     overview: { title: '今日看板', doc: '总览' },
     analysis: { title: '组合分析', doc: '分析' },
     holdings: { title: '持仓明细', doc: '持仓' },
     strategy: { title: '策略与信号', doc: '策略' },
     trade: { title: '交易台账', doc: '交易' },
-    dca: { title: '定投计划', doc: '定投' }
+    dca: { title: '定投计划', doc: '定投' },
+    fund: { title: '基金详情', doc: '基金详情' }
   };
   let activePage = 'overview';
-
-  function rawPageFromHash() {
-    return String(location.hash || '').replace(/^#\/?/, '').split(/[?&]/)[0];
-  }
 
   function allowedPage(name) {
     if (!PAGE_META[name]) return 'overview';
@@ -55,16 +56,35 @@
     return name;
   }
 
-  function pageFromHash() {
-    return allowedPage(rawPageFromHash());
+  function routeFromHash() {
+    const raw = String(location.hash || '').replace(/^#\/?/, '').split(/[?&]/)[0];
+    const m = /^fund\/(.+)$/.exec(raw);
+    if (m) {
+      try {
+        const code = decodeURIComponent(m[1]).trim();
+        if (code) return { page: 'fund', code };
+      } catch (e) { /* 非法编码按首页处理 */ }
+    }
+    return { page: allowedPage(raw), code: null };
+  }
+
+  function canonicalHash(route) {
+    if (route.page === 'fund' && route.code) return '#/fund/' + encodeURIComponent(route.code);
+    return '#/' + allowedPage(route.page);
+  }
+
+  function fundReturnPage() {
+    const back = state.fundReturn || 'holdings';
+    return back === 'fund' ? 'holdings' : back;
   }
 
   function activatePage(name, opts) {
     const options = opts || {};
     activePage = allowedPage(name);
     document.body.dataset.page = activePage;
+    const tabTarget = activePage === 'fund' ? fundReturnPage() : activePage;
     $$('.pagetab').forEach((tab) => {
-      const on = tab.dataset.page === activePage;
+      const on = tab.dataset.page === tabTarget;
       tab.classList.toggle('active', on);
       if (on) tab.setAttribute('aria-current', 'page'); else tab.removeAttribute('aria-current');
       tab.tabIndex = on ? 0 : -1;
@@ -88,16 +108,46 @@
     location.hash = '#/' + next;
   }
 
+  function openFund(code) {
+    if (!code) return;
+    if (activePage !== 'fund') state.fundReturn = activePage;
+    const target = '#/fund/' + encodeURIComponent(code);
+    if (location.hash === target) {
+      if (state.data) renderFundDetail(state.data);
+      if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: 'auto' });
+    } else {
+      location.hash = target;
+    }
+  }
+
+  function handleRouteChange(route, opts) {
+    const options = opts || {};
+    const next = route.page === 'fund' ? 'fund' : allowedPage(route.page);
+    if (next === 'fund' && activePage !== 'fund' && !options.initial) state.fundReturn = activePage;
+    if (next === 'fund' && !route.code) {
+      history.replaceState(null, '', '#/holdings');
+      state.fundCode = null;
+      activatePage('holdings', opts);
+      return;
+    }
+    state.fundCode = next === 'fund' ? route.code : null;
+    activatePage(next, opts);
+    if (next === 'fund') {
+      if (state.data) renderFundDetail(state.data);
+      else showFundLoading(route.code);
+    }
+  }
+
   function initPageRouting() {
-    const initial = pageFromHash();
-    const canonical = '#/' + initial;
+    const initial = routeFromHash();
+    const canonical = canonicalHash(initial);
     if (location.hash !== canonical) history.replaceState(null, '', canonical);
-    activatePage(initial);
+    handleRouteChange(initial, { initial: true });
     window.addEventListener('hashchange', () => {
-      const raw = rawPageFromHash();
-      const next = allowedPage(raw);
-      if (next !== raw) history.replaceState(null, '', '#/' + next);
-      activatePage(next, { scroll: true });
+      const route = routeFromHash();
+      const canonicalNext = canonicalHash(route);
+      if (location.hash !== canonicalNext) history.replaceState(null, '', canonicalNext);
+      handleRouteChange(route, { scroll: true });
     });
   }
 
@@ -257,8 +307,8 @@
       const w = p.weight != null ? p.weight * 100 : 0;
       const platCls = p.platform === 'tiantian' ? 'tiantian' : '';
       const transit = p.in_transit > 0 ? `<span class="transit">在途 ${fmtMoney(p.in_transit)}</span>` : '';
-      return `<tr>
-        <td><div class="fund-cell"><span class="fname">${esc(p.name)}</span><span class="fcode">${esc(p.code)}<em class="plat-tag ${platCls}">${esc(p.platform_label || '')}</em>${p.index_proxy ? ' · 代理指数' : ''}${transit}</span></div></td>
+      return `<tr class="clickable-row" data-fund-code="${esc(p.code)}">
+        <td><div class="fund-cell"><a class="fund-link" href="#/fund/${encodeURIComponent(p.code)}" title="查看基金详情"><span class="fname">${esc(p.name)}</span><span class="link-arrow">›</span></a><span class="fcode">${esc(p.code)}<em class="plat-tag ${platCls}">${esc(p.platform_label || '')}</em>${p.index_proxy ? ' · 代理指数' : ''}${transit}</span></div></td>
         <td><span class="cat-tag"><span class="cat-dot" style="background:${color}"></span>${esc(p.label)}</span></td>
         <td class="nav-cell num">${p.unit != null ? p.unit.toFixed(4) : '—'}<small>${esc(p.nav_date || '—')}</small></td>
         <td class="num ${clsUpDown(p.daily_pct)}">${p.daily_pct != null ? fmtPct(p.daily_pct, true) : '—'}</td>
@@ -432,7 +482,7 @@
       const feeTitle = t.kind === 'buy' && t.fee > 0 ? ` title="已含申购费 ${fmtMoney(t.fee)} 元（费率 ${(Number(t.fee_rate) * 100).toFixed(2)}%）"` : '';
       return `<tr>
         <td class="num">${esc(t.date)}</td>
-        <td><div class="fund-cell"><span class="fname">${esc(t.name)}</span><span class="fcode">${esc(t.code)}${t.platform_label ? `<em class="plat-tag ${platCls}">${esc(t.platform_label)}</em>` : ''}</span></div></td>
+        <td><div class="fund-cell"><a class="fund-link" href="#/fund/${encodeURIComponent(t.code)}" title="查看基金详情"><span class="fname">${esc(t.name)}</span><span class="link-arrow">›</span></a><span class="fcode">${esc(t.code)}${t.platform_label ? `<em class="plat-tag ${platCls}">${esc(t.platform_label)}</em>` : ''}</span></div></td>
         <td><span class="txn-chip ${kindCls}">${esc(t.kind_label)}</span>${t.pending ? '<span class="txn-chip pending">在途</span>' : (t.auto_confirmed ? `<span class="txn-chip auto" title="日期早于今天，按 ${esc(t.confirm_nav_date)} 净值自动确认">自动确认</span>` : '')}</td>
         <td class="num"${feeTitle}>${amt}</td>
         <td class="num">${sh}</td>
@@ -630,7 +680,7 @@
       const stateTxt = p.enabled ? '● 启用' : '○ 暂停';
       const dis = state.taskRunning ? ' disabled' : '';
       return `<tr>
-        <td><div class="fund-cell"><span class="fname">${esc(p.name)}</span><span class="fcode">${esc(p.code)}${p.platform_label ? ` · ${esc(p.platform_label)}` : ''}</span></div></td>
+        <td><div class="fund-cell"><a class="fund-link" href="#/fund/${encodeURIComponent(p.code)}" title="查看基金详情"><span class="fname">${esc(p.name)}</span><span class="link-arrow">›</span></a><span class="fcode">${esc(p.code)}${p.platform_label ? ` · ${esc(p.platform_label)}` : ''}</span></div></td>
         <td class="num">${fmtMoney(p.amount)}</td>
         <td>${esc(p.schedule_label)}</td>
         <td class="num">${esc(p.active_from)}${p.end_date ? ' / ' + esc(p.end_date) : ' / 长期'}</td>
@@ -752,6 +802,66 @@
     return true;
   }
 
+  function strategyRuleRows(s) {
+    return [
+      ['基金画像', s.profile],
+      ['持仓/行业逻辑', s.thesis],
+      ['观察指标', (s.indicators || []).join('；')],
+      ['买入/加仓', s.buy_rule],
+      ['止盈/减仓', s.sell_rule],
+      ['退出规则', s.exit_rule],
+    ].filter(([, v]) => v && String(v).trim());
+  }
+
+  function strategyWhatIfHtml(s) {
+    if (!s.what_if || !s.what_if.actionable) return '';
+    const wi = s.what_if;
+    const parts = [];
+    if (s.action_kind === 'sell') {
+      parts.push(`执行后占比 <b>${fmtPct(wi.weight_before)} → ${fmtPct(wi.weight_after)}</b>`);
+      parts.push(`同基金合并 <b>${fmtPct(wi.group_weight_before)} → ${fmtPct(wi.group_weight_after)}</b>（上限 ${fmtPct(wi.max_weight)}）`);
+    } else if (s.action_kind === 'buy' || s.action_kind === 'dca') {
+      if (s.action_kind === 'dca') {
+        parts.push(`今日定投计入后占比约 <b>${fmtPct(wi.weight_before)} → ${fmtPct(wi.weight_after)}</b>`);
+      } else {
+        parts.push(`买入后单只占比 <b>${fmtPct(wi.weight_before)} → ${fmtPct(wi.weight_after)}</b>`);
+        parts.push(`同基金合并 <b>${fmtPct(wi.group_weight_before)} → ${fmtPct(wi.group_weight_after)}</b>（上限 ${fmtPct(wi.max_weight)}，余量 ${fmtPct(wi.cap_room_after)}）`);
+      }
+    }
+    if (s.strategy_budget_yuan != null && s.budget_basis === 'cost' && s.action_kind !== 'dca') {
+      parts.push(`策略预算剩余 <b>${fmtMoney(wi.budget_remaining_before)} → ${fmtMoney(wi.budget_remaining_after)}</b> 元`);
+    }
+    if (wi.will_exceed_cap) parts.push('<b class="up">将超过同基金合并上限</b>');
+    if (!parts.length) return '';
+    return `<div class="strat-whatif ${esc(s.action_kind)}"><b>执行后 what-if：</b>${parts.join('；')}</div>`;
+  }
+
+  function strategyTriggerHtml(s) {
+    if (!(s.triggers || []).length) return '';
+    return `<div class="strat-levels">${s.triggers.map((t) => {
+      const ref = t.threshold_nav != null ? ` · ${Number(t.threshold_nav).toFixed(4)}` : '';
+      const amtTxt = t.amount_yuan > 0 ? ` · ${fmtMoney(t.amount_yuan)}元` : '';
+      const extra = (t.budget_limited ? ' · 受剩余预算限制' : '') + (t.budget_blocked ? ' · 预算已满' : '');
+      return `<span class="grid-lv ${t.side === 'sell' ? 'sell' : ''} ${t.triggered ? 'hit' : ''}">${t.side === 'buy' ? '买' : '卖'} ${esc(t.label || '')}${ref}${amtTxt}<small>${esc(t.status || '')}${extra}</small></span>`;
+    }).join('')}</div>`;
+  }
+
+  function strategyLevelsHtml(s) {
+    if (!(s.levels || []).length) return '';
+    return `<div class="strat-levels">${s.levels.map((l) =>
+      `<span class="grid-lv ${l.status === '已进入' ? 'hit' : ''}">第${l.level}档 ${Number(l.nav).toFixed(4)} · ${fmtMoney(l.amount_yuan)}元${l.amount_pct != null ? `<small>${fmtPct(l.amount_pct)}</small>` : ''}${l.status === '已进入' ? ' ●' : ''}</span>`
+    ).join('')}</div>`;
+  }
+
+  function strategyAnchorHtml(s) {
+    if (s.anchor) {
+      const a = s.anchor;
+      return `<div class="anchor-line"><span>锚点 P0=<b>${Number(a.p0).toFixed(4)}</b>（${esc(a.date || '—')}）· 步长 ${fmtPct(a.step)} · 下次复核 ${esc(a.next_review || '—')}</span>${IS_LIVE ? `<button class="mini-btn" type="button" data-reset-anchor="${esc(s.code)}"${state.taskRunning ? ' disabled' : ''}>重设锚点</button>` : ''}</div>`;
+    }
+    if (s.detail) return `<div class="anchor-line"><span>${esc(s.detail)}</span></div>`;
+    return '';
+  }
+
   function renderStrategies(d) {
     const list = d.strategies || [];
     const sums = (d.strategy_summary && d.strategy_summary.counts) || {};
@@ -773,73 +883,23 @@
       const budgetHtml = s.strategy_budget_yuan != null
         ? ` · <span class="strat-budget">预算 ${fmtMoney(s.strategy_budget_yuan)} 元 / 剩余 ${fmtMoney(s.budget_remaining_yuan || 0)} 元</span>`
         : '';
-      const levels = (s.levels || []).length
-        ? `<div class="strat-levels">${s.levels.map((l) =>
-            `<span class="grid-lv ${l.status === '已进入' ? 'hit' : ''}">第${l.level}档 ${Number(l.nav).toFixed(4)} · ${fmtMoney(l.amount_yuan)}元${l.amount_pct != null ? `<small>${fmtPct(l.amount_pct)}</small>` : ''}${l.status === '已进入' ? ' ●' : ''}</span>`
-          ).join('')}</div>`
-        : '';
-      let whatIfHtml = '';
-      if (s.what_if && s.what_if.actionable) {
-        const wi = s.what_if;
-        const parts = [];
-        if (s.action_kind === 'sell') {
-          parts.push(`执行后占比 <b>${fmtPct(wi.weight_before)} → ${fmtPct(wi.weight_after)}</b>`);
-          parts.push(`同基金合并 <b>${fmtPct(wi.group_weight_before)} → ${fmtPct(wi.group_weight_after)}</b>（上限 ${fmtPct(wi.max_weight)}）`);
-        } else if (s.action_kind === 'buy' || s.action_kind === 'dca') {
-          if (s.action_kind === 'dca') {
-            parts.push(`今日定投计入后占比约 <b>${fmtPct(wi.weight_before)} → ${fmtPct(wi.weight_after)}</b>`);
-          } else {
-            parts.push(`买入后单只占比 <b>${fmtPct(wi.weight_before)} → ${fmtPct(wi.weight_after)}</b>`);
-            parts.push(`同基金合并 <b>${fmtPct(wi.group_weight_before)} → ${fmtPct(wi.group_weight_after)}</b>（上限 ${fmtPct(wi.max_weight)}，余量 ${fmtPct(wi.cap_room_after)}）`);
-          }
-        }
-        if (s.strategy_budget_yuan != null && s.budget_basis === 'cost' && s.action_kind !== 'dca') {
-          parts.push(`策略预算剩余 <b>${fmtMoney(wi.budget_remaining_before)} → ${fmtMoney(wi.budget_remaining_after)}</b> 元`);
-        }
-        if (wi.will_exceed_cap) parts.push('<b class="up">将超过同基金合并上限</b>');
-        if (parts.length) {
-          whatIfHtml = `<div class="strat-whatif ${esc(s.action_kind)}"><b>执行后 what-if：</b>${parts.join('；')}</div>`;
-        }
-      }
-      const triggerHtml = (s.triggers || []).length
-        ? `<div class="strat-levels">${s.triggers.map((t) => {
-            const ref = t.threshold_nav != null ? ` · ${Number(t.threshold_nav).toFixed(4)}` : '';
-            const amtTxt = t.amount_yuan > 0 ? ` · ${fmtMoney(t.amount_yuan)}元` : '';
-            const extra = (t.budget_limited ? ' · 受剩余预算限制' : '') + (t.budget_blocked ? ' · 预算已满' : '');
-            return `<span class="grid-lv ${t.side === 'sell' ? 'sell' : ''} ${t.triggered ? 'hit' : ''}">${t.side === 'buy' ? '买' : '卖'} ${esc(t.label || '')}${ref}${amtTxt}<small>${esc(t.status || '')}${extra}</small></span>`;
-          }).join('')}</div>`
-        : '';
-      const ruleRows = [
-        ['基金画像', s.profile],
-        ['持仓/行业逻辑', s.thesis],
-        ['观察指标', (s.indicators || []).join('；')],
-        ['买入/加仓', s.buy_rule],
-        ['止盈/减仓', s.sell_rule],
-        ['退出规则', s.exit_rule],
-      ].filter(([, v]) => v && String(v).trim());
+      const ruleRows = strategyRuleRows(s);
       const detailHtml = ruleRows.length
         ? `<details class="strat-details"><summary>查看完整规则与观察指标</summary>${ruleRows.map(([k, v]) => `<div><b>${esc(k)}：</b>${esc(String(v))}</div>`).join('')}</details>`
         : '';
-      let anchorHtml = '';
-      if (s.anchor) {
-        const a = s.anchor;
-        anchorHtml = `<div class="anchor-line"><span>锚点 P0=<b>${Number(a.p0).toFixed(4)}</b>（${esc(a.date || '—')}）· 步长 ${fmtPct(a.step)} · 下次复核 ${esc(a.next_review || '—')}</span>${IS_LIVE ? `<button class="mini-btn" type="button" data-reset-anchor="${esc(s.code)}"${state.taskRunning ? ' disabled' : ''}>重设锚点</button>` : ''}</div>`;
-      } else if (s.detail) {
-        anchorHtml = `<div class="anchor-line"><span>${esc(s.detail)}</span></div>`;
-      }
       return `<div class="strat-row kind-${esc(s.action_kind)}">
         <div class="strat-top">
-          <div class="strat-fund"><b>${esc(s.name)}</b><span>${esc(s.code)} · ${esc(s.category_label)} · 仓位 ${fmtPct(s.weight)} / 上限 ${fmtPct(s.max_weight)}${budgetHtml}</span></div>
+          <div class="strat-fund"><a class="fund-link" href="#/fund/${encodeURIComponent(s.code)}" title="查看基金详情与完整策略"><b>${esc(s.name)}</b><span class="link-arrow">›</span></a><span>${esc(s.code)} · ${esc(s.category_label)} · 仓位 ${fmtPct(s.weight)} / 上限 ${fmtPct(s.max_weight)}${budgetHtml}</span></div>
           <span class="role-chip role-${esc(s.role)}">${esc(s.role_label)}</span>
           <span class="strat-action ${esc(s.action_kind)}">${esc(s.action)}</span>
           ${amt}
         </div>
         <div class="strat-meta">${esc(s.strategy_name)}</div>
         <div class="strat-reason">${esc(s.reason || '')}</div>
-        ${triggerHtml}
-        ${levels}
-        ${whatIfHtml}
-        ${anchorHtml}
+        ${strategyTriggerHtml(s)}
+        ${strategyLevelsHtml(s)}
+        ${strategyWhatIfHtml(s)}
+        ${strategyAnchorHtml(s)}
         ${detailHtml}
       </div>`;
     }).join('');
@@ -861,6 +921,268 @@
     } finally {
       setActionBusy(false);
     }
+  }
+
+  /* ============ 基金详情页 ============ */
+  function showFundLoading(code) {
+    const box = $('#fundDetailContent');
+    if (!box) return;
+    box.innerHTML = `<div class="fd-stack"><div class="fd-card fd-notfound"><h2>正在加载基金 ${esc(code || '')}…</h2><p>正在读取本地看板数据…</p></div></div>`;
+  }
+
+  function fundKpi(label, value, sub, cls) {
+    return `<div class="fd-kpi"><div class="l">${esc(label)}</div><div class="v ${cls || ''}">${value}</div><div class="s">${sub || '&nbsp;'}</div></div>`;
+  }
+
+  function fundTriggerListHtml(s) {
+    if (!(s.triggers || []).length) return '';
+    const rows = s.triggers.map((t) => {
+      const kindTxt = t.kind === 'ma_above' ? `MA${t.ma} 上方连续 ${t.days} 日` : (t.kind === 'nav_below' ? '净值跌破' : '净值站上');
+      const ref = t.threshold_nav != null ? Number(t.threshold_nav).toFixed(4) : '—';
+      const cur = t.current_nav != null ? `当前净值 ${Number(t.current_nav).toFixed(4)}` : '';
+      const dist = t.distance_pct != null ? `距参考位 ${fmtPct(t.distance_pct, true)}` : '';
+      const amt = t.amount_yuan > 0
+        ? `${fmtMoney(t.amount_yuan)} 元`
+        : (t.raw_amount_yuan > 0 ? `计划 ${fmtMoney(t.raw_amount_yuan)} 元` : '观察');
+      const limit = t.budget_blocked ? '预算已满' : (t.budget_limited ? '受剩余预算限制' : '');
+      const meta = [kindTxt, `参考位 <b>${ref}</b>`, cur, dist, limit].filter(Boolean).join(' · ');
+      return `<div class="fd-trigger ${t.triggered ? 'hit' : ''}">
+        <div class="side ${t.side === 'sell' ? 'sell' : ''}">${t.side === 'buy' ? '买入' : '卖出'}</div>
+        <div><div class="what">${esc(t.label || kindTxt)}</div><div class="meta">${meta}</div></div>
+        <div class="right">${amt}<div class="st">${esc(t.status || '')}</div></div>
+      </div>`;
+    }).join('');
+    return `<div class="fd-section-title">自定义触发条件 <small class="muted">（${s.triggers.length} 条）</small></div><div class="fd-trigger-list">${rows}</div>`;
+  }
+
+  function renderFundDetail(d) {
+    const box = $('#fundDetailContent');
+    if (!box) return;
+    const code = state.fundCode;
+    const pos = (d.positions || []).find((p) => p.code === code);
+    const s = (d.strategies || []).find((x) => x.code === code);
+    const backPage = fundReturnPage();
+    const backMeta = PAGE_META[backPage] || PAGE_META.holdings;
+    if (!pos && !s) {
+      if ($('#pageHeading')) $('#pageHeading').textContent = '基金详情';
+      document.title = '基金哨兵 · 基金详情';
+      box.innerHTML = `<div class="fd-card fd-notfound"><h2>没有找到基金 ${esc(code || '')}</h2><p>它可能已不在当前持仓或代码有误。</p><a class="fd-back" href="#/${esc(backPage)}">← 返回${esc(backMeta.doc)}</a></div>`;
+      return;
+    }
+    const name = pos ? pos.name : s.name;
+    const category = pos ? pos.category : s.category;
+    const catLabel = pos ? pos.label : s.category_label;
+    const platformLabel = pos ? (pos.platform_label || '') : (s.platform_label || '');
+    const color = CAT_COLORS[category] || '#888';
+    if ($('#pageHeading')) $('#pageHeading').textContent = name;
+    document.title = '基金哨兵 · ' + name;
+
+    const tags = [
+      `<span class="cat-tag"><span class="cat-dot" style="background:${color}"></span>${esc(catLabel || '—')}</span>`,
+      platformLabel ? `<span class="fd-tag">${esc(platformLabel)}</span>` : '',
+      s ? `<span class="role-chip role-${esc(s.role)}">${esc(s.role_label)}</span>` : '',
+      pos && pos.tracked_index ? `<span class="fd-tag">跟踪/参考 ${esc(pos.tracked_index)}${pos.index_proxy ? ' · 代理指数' : ''}</span>` : '',
+      pos && pos.in_transit > 0 ? `<span class="fd-tag">在途 ${fmtMoney(pos.in_transit)} 元</span>` : '',
+    ].filter(Boolean).join('');
+
+    let actionHtml = '';
+    if (s) {
+      const amtHtml = s.amount_yuan > 0
+        ? `<div class="fd-action-amt">${fmtMoney(s.amount_yuan)} 元${s.amount_pct != null ? `<small>占总资产 ${fmtPct(s.amount_pct)}</small>` : ''}</div>`
+        : '';
+      actionHtml = `<div class="fd-head-action">
+        <div class="fd-action-line"><span class="strat-action ${esc(s.action_kind)}">${esc(s.action)}</span></div>
+        ${amtHtml}
+        <div class="fd-strat-name">${esc(s.strategy_name || '')}</div>
+      </div>`;
+    }
+
+    const headerHtml = `<div class="fd-card fd-head">
+      <div>
+        <div class="fd-crumb"><a class="fd-back" href="#/${esc(backPage)}">← 返回${esc(backMeta.doc)}</a><span>基金详情</span></div>
+        <div class="fd-title-row"><h2>${esc(name)}</h2><span class="fd-code">${esc(code || '')}</span></div>
+        <div class="fd-tags">${tags}</div>
+      </div>
+      ${actionHtml}
+    </div>`;
+
+    const navTxt = pos && pos.unit != null ? Number(pos.unit).toFixed(4) : '—';
+    const navDate = pos && pos.nav_date ? esc(pos.nav_date) : '—';
+    const dailyTxt = pos && pos.daily_pct != null ? fmtPct(pos.daily_pct, true) : '—';
+    const weightTxt = pos && pos.weight != null ? fmtPct(pos.weight) : '—';
+    const maxWTxt = s && s.max_weight != null ? fmtPct(s.max_weight) : '—';
+    const kpisHtml = `<div class="fd-kpis">
+      ${fundKpi('最新净值', navTxt, `净值日期 ${navDate}`)}
+      ${fundKpi('日涨跌', dailyTxt, pos && pos.daily_pct != null ? '' : '暂无数据', pos ? clsUpDown(pos.daily_pct) : '')}
+      ${fundKpi('持仓市值', pos ? fmtMoney(pos.market_value) + ' 元' : '—', pos ? `持仓成本 ${fmtMoney(pos.cost)} 元` : '')}
+      ${fundKpi('持仓盈亏', pos ? fmtMoney(pos.pnl, true) + ' 元' : '—', pos && pos.ret != null ? fmtPct(pos.ret, true) : '', pos ? clsUpDown(pos.pnl) : '')}
+      ${fundKpi('当前仓位', weightTxt, `策略单只上限 ${maxWTxt}`)}
+      ${fundKpi('在途金额', pos ? fmtMoney(pos.in_transit || 0) + ' 元' : '—', pos ? `持有 ${fmtShares(pos.shares)} 份` : '')}
+    </div>`;
+
+    const ruleRows = s ? strategyRuleRows(s) : [];
+    const rulesHtml = ruleRows.length
+      ? `<div class="fd-rule-grid">${ruleRows.map(([k, v]) => `<div class="fd-rule span-2"><b>${esc(k)}</b>${esc(String(v))}</div>`).join('')}</div>`
+      : '<div class="fd-rel-empty">该基金尚未配置逐只策略规则文本；可在 config/strategy.yaml 中补充。</div>';
+
+    let valuationHtml = '';
+    if (s && s.valuation && s.valuation.index_name) {
+      const v = s.valuation;
+      const multTxt = v.mult != null ? ` · 定投倍数 ${v.mult}x` : '';
+      valuationHtml = `<div class="fd-valuation"><b>关联指数估值：</b>${esc(v.index_name)}（${esc(v.index || '—')}） · PE 分位 ${fmtPct(v.pe_pct)} · PB 分位 ${fmtPct(v.pb_pct)} · 综合分 ${fmtPct(v.composite)} · ${esc(v.label || '')}${multTxt}<br><span class="muted">${s.role === 'dca_limited' ? '限额定投基金：估值仅作参考，不用于加减定投倍数。' : '估值只作参考，不直接替代逐只规则。'}</span></div>`;
+    } else if (s && s.role === 'active') {
+      valuationHtml = '<div class="fd-valuation"><b>估值口径：</b>主动基金不使用指数 PE/PB 估值，改看持仓逻辑、经理风格与季度复核。</div>';
+    } else if (s && s.role === 'bond') {
+      valuationHtml = '<div class="fd-valuation"><b>估值口径：</b>债券基金不使用股票指数 PE/PB，关注久期、信用风险与再平衡。</div>';
+    } else if (s && s.role === 'gold') {
+      valuationHtml = '<div class="fd-valuation"><b>估值口径：</b>黄金不适用 PE/PB，按战略配置比例与慢网格执行。</div>';
+    }
+    const gridLevelsHtml = s && (s.levels || []).length
+      ? `<div class="fd-section-title">网格档位</div>${strategyLevelsHtml(s)}`
+      : '';
+    const anchorHtml = s && (s.anchor || s.detail)
+      ? `<div class="fd-section-title">${s.anchor ? '网格锚点与复核' : '策略说明'}</div>${strategyAnchorHtml(s)}`
+      : '';
+    const strategyCard = s ? `<div class="fd-card">
+      <h3><span class="dot"></span>投资策略 <small>${esc(s.strategy_name || '')}</small></h3>
+      <div class="fd-reason"><b>当前动作：${esc(s.action)}</b>${s.amount_yuan > 0 ? ` · ${fmtMoney(s.amount_yuan)} 元（${fmtPct(s.amount_pct)}）` : ''}<br>${esc(s.reason || '')}</div>
+      ${strategyWhatIfHtml(s)}
+      ${rulesHtml}
+      ${valuationHtml}
+      ${fundTriggerListHtml(s)}
+      ${gridLevelsHtml}
+      ${anchorHtml}
+    </div>` : `<div class="fd-card"><h3><span class="dot"></span>投资策略</h3><div class="fd-rel-empty">该基金暂无逐只策略建议，请先检查策略配置。</div></div>`;
+
+    const trackedTxt = pos && pos.tracked_index ? `${pos.tracked_index}${pos.index_proxy ? '（代理指数）' : ''}` : '未配置';
+    const perShareCost = pos && pos.shares > 0 && pos.cost != null ? fmtMoney(pos.cost / pos.shares) : '—';
+    const infoHtml = `<div class="fd-card">
+      <h3><span class="dot"></span>基本信息</h3>
+      <div class="fd-info-list">
+        <div class="fd-info-row"><span class="k">基金代码</span><span class="v num">${esc(code || '—')}</span></div>
+        <div class="fd-info-row"><span class="k">基金名称</span><span class="v">${esc(name)}</span></div>
+        <div class="fd-info-row"><span class="k">所属大类</span><span class="v">${esc(catLabel || '—')}<small>${esc(category || '')}</small></span></div>
+        <div class="fd-info-row"><span class="k">持有平台</span><span class="v">${esc(platformLabel || '—')}</span></div>
+        <div class="fd-info-row"><span class="k">跟踪 / 参考指数</span><span class="v">${esc(trackedTxt)}</span></div>
+        <div class="fd-info-row"><span class="k">策略角色</span><span class="v">${s ? esc(s.role_label) : '—'}<small>${s ? esc(s.strategy_name || '') : ''}</small></span></div>
+        <div class="fd-info-row"><span class="k">净值日期</span><span class="v num">${esc(navDate)}</span></div>
+      </div>
+    </div>`;
+
+    const budgetHtml = s && s.strategy_budget_yuan != null ? `
+        <div class="fd-info-row"><span class="k">策略预算</span><span class="v num">${fmtMoney(s.strategy_budget_yuan)} 元<small>${s.budget_basis === 'cost' ? '按持仓成本口径' : '按最大仓位市值口径'}</small></span></div>
+        <div class="fd-info-row"><span class="k">预算已占用 / 剩余</span><span class="v num">${fmtMoney(s.budget_used_yuan || 0)} / ${fmtMoney(s.budget_remaining_yuan || 0)} 元</span></div>` : '';
+    const holdHtml = `<div class="fd-card">
+      <h3><span class="dot"></span>持仓与预算</h3>
+      <div class="fd-info-list">
+        <div class="fd-info-row"><span class="k">持有份额</span><span class="v num">${pos ? fmtShares(pos.shares) : '—'}</span></div>
+        <div class="fd-info-row"><span class="k">单位持仓成本</span><span class="v num">${perShareCost}</span></div>
+        <div class="fd-info-row"><span class="k">持仓成本 / 市值</span><span class="v num">${pos ? fmtMoney(pos.cost) + ' / ' + fmtMoney(pos.market_value) + ' 元' : '—'}</span></div>
+        <div class="fd-info-row"><span class="k">单只仓位 / 策略上限</span><span class="v num">${weightTxt} / ${maxWTxt}</span></div>
+        ${s && s.group_weight != null ? `<div class="fd-info-row"><span class="k">同基金合并仓位</span><span class="v num">${fmtPct(s.group_weight)}<small>同一基金 A/C 份额合并计算</small></span></div>` : ''}
+        ${budgetHtml}
+        <div class="fd-info-row"><span class="k">在途金额</span><span class="v num">${pos ? fmtMoney(pos.in_transit || 0) + ' 元' : '—'}</span></div>
+      </div>
+    </div>`;
+
+    const sparkHtml = `<div class="fd-card">
+      <h3><span class="dot"></span>净值走势 <small>近 250 个交易日 · 天天基金</small></h3>
+      <div class="fd-spark-wrap" id="fundSparkWrap"><div class="fd-spark-empty">正在加载净值走势…</div></div>
+      <div class="fd-spark-tools"><button class="btn" type="button" data-fd-overview="${esc(code || '')}">在总览查看完整走势</button></div>
+    </div>`;
+
+    const plans = (d.dca_plans || []).filter((p) => p.code === code);
+    const relatedTxns = (d.transactions || []).filter((t) => t.code === code).slice(0, 5);
+    const relatedSignals = (d.signals || []).filter((x) => x.fund_code === code);
+
+    const planItems = plans.length
+      ? plans.map((p) => `<div class="fd-rel-item"><span class="tag">${p.enabled ? '启用' : '暂停'}</span><b>${esc(p.schedule_label || '')}</b> · ${fmtMoney(p.amount)} 元/次 · 累计 ${fmtMoney(p.invested_amount || 0)} 元（${Number(p.exec_count || 0)} 次）</div>`).join('')
+      : `<div class="fd-rel-empty">暂无定投计划。${s && s.role === 'dca_limited' ? '限额定投基金建议到「定投」页登记每日最大额度。' : ''}${IS_LIVE && s && s.role === 'dca_limited' ? ' <a class="fund-link" href="#/dca">去登记 →</a>' : ''}</div>`;
+    const signalItems = relatedSignals.length
+      ? relatedSignals.map((x) => `<div class="fd-rel-item"><span class="tag ${x.action === 'sell' ? 'sell' : ''}">${esc(x.action_label || x.rule_name || '')}</span><b>${esc(x.rule_name || '')}</b>：${esc(x.message || '')}</div>`).join('')
+      : `<div class="fd-rel-empty">${esc(d.dates.report || '报告日')} 暂无该基金的单独规则信号。</div>`;
+    const txnItems = relatedTxns.length
+      ? relatedTxns.map((t) => `<div class="fd-rel-item"><b>${esc(t.date)}</b> · ${esc(t.kind_label || t.kind)} · ${fmtMoney(t.amount)} 元${t.pending ? ' · 在途' : (t.auto_confirmed ? ' · 自动确认' : '')}</div>`).join('')
+      : '<div class="fd-rel-empty">暂无该基金的交易流水。</div>';
+
+    const relatedHtml = `<div class="fd-card">
+      <h3><span class="dot"></span>计划、信号与记录</h3>
+      <div class="fd-related-block"><h4>定投计划</h4>${planItems}</div>
+      <div class="fd-related-block"><h4>当前信号</h4>${signalItems}</div>
+      <div class="fd-related-block"><h4>最近交易（最多 5 笔）</h4>${txnItems}</div>
+    </div>`;
+
+    box.innerHTML = `<div class="fd-stack">
+      ${headerHtml}
+      ${kpisHtml}
+      <div class="fd-layout">
+        <div class="fd-col">${strategyCard}${sparkHtml}</div>
+        <div class="fd-col">${infoHtml}${holdHtml}${relatedHtml}</div>
+      </div>
+    </div>`;
+    loadFundSparkline(code);
+  }
+
+  function loadFundSparkline(code) {
+    const reqId = ++state.fundNavReq;
+    const draw = (series) => {
+      if (reqId !== state.fundNavReq || state.fundCode !== code) return;
+      const wrap = $('#fundSparkWrap');
+      if (!wrap) return;
+      const clean = (series || []).filter((p) => p && p.u != null && isFinite(Number(p.u)));
+      if (clean.length < 2) {
+        wrap.innerHTML = '<div class="fd-spark-empty">暂无足够净值数据</div>';
+        return;
+      }
+      const vals = clean.map((p) => Number(p.u));
+      const first = vals[0], last = vals[vals.length - 1];
+      const hi = Math.max(...vals), lo = Math.min(...vals);
+      const span = hi - lo || Math.abs(hi) * 0.01 || 1;
+      const yMin = lo - span * 0.08, yMax = hi + span * 0.08;
+      const W = 640, H = 132, px = 6, py = 10;
+      const points = clean.map((p, i) => {
+        const x = px + (i * (W - 2 * px)) / (clean.length - 1);
+        const y = H - py - ((Number(p.u) - yMin) / (yMax - yMin)) * (H - 2 * py);
+        return [x, y];
+      });
+      const line = points.map((q, i) => `${i ? 'L' : 'M'}${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(' ');
+      const lastPt = points[points.length - 1];
+      const area = `${line} L${lastPt[0].toFixed(1)},${H} L${points[0][0].toFixed(1)},${H} Z`;
+      const ret = first ? last / first - 1 : null;
+      const dd = hi ? last / hi - 1 : null;
+      wrap.innerHTML = `
+        <svg class="fd-spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(code)} 近250个交易日净值走势">
+          <path d="${area}" fill="var(--accent-soft)"></path>
+          <path d="${line}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"></path>
+          <circle cx="${lastPt[0].toFixed(1)}" cy="${lastPt[1].toFixed(1)}" r="3.2" fill="var(--accent)"></circle>
+        </svg>
+        <div class="fd-spark-stats">
+          <div class="fd-spark-stat"><div class="l">区间涨跌</div><div class="v ${clsUpDown(ret)}">${fmtPct(ret, true)}</div></div>
+          <div class="fd-spark-stat"><div class="l">区间最高</div><div class="v">${hi.toFixed(4)}</div></div>
+          <div class="fd-spark-stat"><div class="l">区间最低</div><div class="v">${lo.toFixed(4)}</div></div>
+          <div class="fd-spark-stat"><div class="l">距区间高点</div><div class="v ${clsUpDown(dd)}">${fmtPct(dd, true)}</div></div>
+        </div>`;
+    };
+    if (IS_LIVE) {
+      fetch('/api/nav?code=' + encodeURIComponent(code) + '&days=250')
+        .then((r) => r.json())
+        .then((res) => draw(res && res.ok ? (res.series || []) : []))
+        .catch(() => draw([]));
+    } else {
+      const all = (state.data && state.data.nav_series && state.data.nav_series[code]) || [];
+      draw(all.slice(-250));
+    }
+  }
+
+  function viewFundOnOverview(code) {
+    if (!code) return;
+    const sel = $('#fundSelect');
+    if (sel) sel.value = code;
+    state.nav.code = code;
+    state.nav.days = 250;
+    state.nav.hover = null;
+    loadNav(code, 250);
+    location.hash = '#/overview';
   }
 
   /* ============ 净值走势图 ============ */
@@ -1393,6 +1715,7 @@
     renderDataCard(d);
     renderRadar(d);
     if (IS_LIVE) { renderLedger(d); renderDcaPlans(d); }
+    if (activePage === 'fund' && state.fundCode) renderFundDetail(d);
     initNavSelect(d);
     if (activePage === 'analysis') requestAnimationFrame(drawAnalysisCurve);
     if (activePage === 'overview') requestAnimationFrame(drawNav);
@@ -1522,6 +1845,21 @@
       const btn = e.target.closest('button[data-reset-anchor]');
       if (!btn || state.taskRunning) return;
       const s = ((state.data && state.data.strategies) || []).find((x) => x.code === btn.dataset.resetAnchor);
+      if (s) resetAnchor(s.code, s.name);
+    });
+    const holdingsBody = $('#holdingsBody');
+    if (holdingsBody) holdingsBody.addEventListener('click', (e) => {
+      if (e.target.closest('a, button, input, select')) return;
+      const row = e.target.closest('tr[data-fund-code]');
+      if (row) openFund(row.dataset.fundCode);
+    });
+    const fundDetailPage = $('#fundDetailPage');
+    if (fundDetailPage) fundDetailPage.addEventListener('click', (e) => {
+      const overviewBtn = e.target.closest('button[data-fd-overview]');
+      if (overviewBtn) { viewFundOnOverview(overviewBtn.dataset.fdOverview); return; }
+      const anchorBtn = e.target.closest('button[data-reset-anchor]');
+      if (!anchorBtn || state.taskRunning) return;
+      const s = ((state.data && state.data.strategies) || []).find((x) => x.code === anchorBtn.dataset.resetAnchor);
       if (s) resetAnchor(s.code, s.name);
     });
     $('#holdingSearch').addEventListener('input', (e) => { state.holdingsQuery = e.target.value; if (state.data) renderHoldings(state.data); });
