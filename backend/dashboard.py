@@ -12,7 +12,7 @@ from .calc import portfolio_snapshot, rebalance_band, valuation_score, valuation
 from .config import Config
 from .db import Database
 from .ledger import list_transactions
-from .presenters import action_label, rule_name, signal_object
+from .presenters import KNOWN_RULE_IDS, action_label, rule_name, signal_object
 from .radar import EVA_LABELS, build_radar
 
 # 前端单页位于仓库根目录的 frontend/，与后端代码物理分离
@@ -78,7 +78,7 @@ def build_dashboard_data(db: Database, cfg: Config, include_nav: bool = False) -
         )
 
     signals = []
-    for s in db.signals(date=report_date, limit=50):
+    for s in db.signals(date=report_date, limit=50, rule_ids=KNOWN_RULE_IDS):
         signals.append(
             {
                 "rule_id": s["rule_id"],

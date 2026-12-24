@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fund-sentinel"
-version = "0.1.0"
+dynamic = ["version"]
 description = "基金哨兵：本地基金估值监控、定投倍数与买卖信号提示工具"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -19,3 +19,6 @@ fundmon = "backend.cli:main"
 # 本项目按仓库根目录直接运行（python -m backend ...），不面向 PyPI 分发。
 [tool.setuptools.packages.find]
 include = ["backend*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "backend.__version__" }

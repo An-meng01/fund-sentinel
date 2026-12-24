@@ -6,11 +6,11 @@ import urllib.request
 from datetime import datetime
 
 from .config import Config
-from .presenters import rule_name
+from .presenters import KNOWN_RULE_IDS, rule_name
 
 
 def build_text(db, cfg: Config, date: str) -> str:
-    signals = db.signals(date=date, limit=15)
+    signals = db.signals(date=date, limit=15, rule_ids=KNOWN_RULE_IDS)
     head = f"【基金哨兵】{date} 信号 {len(signals)} 条"
     if not signals:
         return head + "\n今日无规则触发，按原计划执行。\n（仅为规则化提示，不构成投资建议）"
@@ -43,7 +43,11 @@ def push(db, cfg: Config, date: str | None = None) -> tuple[str, str]:
         return "skipped", "未启用推送或未填写 webhook，已跳过"
     if not webhook.startswith("https://"):
         return "failed", "webhook 不是 https 链接，已忽略"
-    signals = db.signals(date=date, limit=1) if date else db.signals(limit=1)
+    signals = (
+        db.signals(date=date, limit=1, rule_ids=KNOWN_RULE_IDS)
+        if date
+        else db.signals(limit=1, rule_ids=KNOWN_RULE_IDS)
+    )
     if not signals and not ncfg.get("send_when_no_signal"):
         return "skipped", "今日无信号且未开启无信号推送"
     d = date or (signals[0]["date"] if signals else datetime.now().strftime("%Y-%m-%d"))

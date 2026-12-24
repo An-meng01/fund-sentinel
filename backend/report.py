@@ -9,7 +9,7 @@ from . import strategy as strategy_service
 from .calc import portfolio_snapshot, rebalance_band, valuation_score, valuation_tier
 from .config import Config
 from .ledger import list_transactions
-from .presenters import action_label, rule_name, signal_object
+from .presenters import KNOWN_RULE_IDS, action_label, rule_name, signal_object
 from .radar import EVA_LABELS, build_radar, radar_table
 
 
@@ -116,7 +116,7 @@ def build_report(db, cfg: Config, date: str | None = None) -> tuple[str, str]:
     # 四、今日信号
     w("## 四、今日信号")
     w("")
-    signals = db.signals(date=report_date, limit=top_n)
+    signals = db.signals(date=report_date, limit=top_n, rule_ids=KNOWN_RULE_IDS)
     if not signals:
         w("_今日没有触发任何规则。没有信号也是信息：说明当前价格/估值不在你预设的动作区间，按原计划即可。_")
     else:

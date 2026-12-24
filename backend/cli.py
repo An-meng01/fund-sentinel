@@ -99,6 +99,15 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     cfg = load_config(root=args.root)
     _setup_logging(cfg)
+    if args.cmd == "serve":
+        from .web import serve
+
+        try:
+            serve(root=args.root, host=args.host, port=args.port, open_browser=not args.no_open)
+        except OSError as exc:
+            print(f"看板启动失败：{exc}（端口 {args.port} 可能被占用，可用 --port 8766 换一个端口）")
+            return 1
+        return 0
     with Database(cfg.db_path) as db:
         cmd = args.cmd
         if cmd == "update":
@@ -132,15 +141,6 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if status in ("sent", "skipped") else 1
         if cmd == "daily":
             run_daily(db, cfg)
-            return 0
-        if cmd == "serve":
-            from .web import serve
-
-            try:
-                serve(root=args.root, host=args.host, port=args.port, open_browser=not args.no_open)
-            except OSError as exc:
-                print(f"看板启动失败：{exc}（端口 {args.port} 可能被占用，可用 --port 8766 换一个端口）")
-                return 1
             return 0
         if cmd == "dashboard":
             from .dashboard import write_dashboard_static

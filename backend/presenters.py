@@ -26,6 +26,13 @@ ACTION_LABELS: dict[str, str] = {
 }
 
 
+KNOWN_RULE_IDS = frozenset(RULE_NAMES)
+
+
+def is_known_rule(rule_id: str) -> bool:
+    return rule_id in RULE_NAMES
+
+
 def rule_name(rule_id: str) -> str:
     return RULE_NAMES.get(rule_id, rule_id)
 

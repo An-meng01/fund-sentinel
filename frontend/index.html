@@ -1031,7 +1031,7 @@ window.__BOOT__ = __BOOT_DATA__;
     const lowCount = d.radar.filter((r) => r.pe_pct < d.thresholds.low).length;
     const platSub = (d.platforms || []).map((p) => `${p.label} ${p.count}`).join(' / ');
     const kpis = [
-      { label: '总市值', value: fmtMoney(t.value), unit: '元', sub: `${t.count} 只持仓${platSub ? '（' + platSub + '）' : ''} · 净值日 ${esc(d.dates.nav || '—')}`, accent: 'var(--accent)' },
+      { label: '总市值', value: fmtMoney(t.value), unit: '元', sub: `${t.count} 只持仓${platSub ? '（' + platSub + '）' : ''} · 净值日 ${d.dates.nav || '—'}`, accent: 'var(--accent)' },
       { label: '持仓成本', value: fmtMoney(t.cost), unit: '元', sub: '移动加权成本 · 含在途', accent: 'var(--ink-2)' },
       { label: '浮动盈亏', value: fmtMoney(t.pnl, true), unit: '元', cls: clsUpDown(t.pnl), chip: fmtPct(t.ret, true), chipCls: clsUpDown(t.pnl), sub: '按最新净值计算', accent: t.pnl >= 0 ? 'var(--up)' : 'var(--down)' },
       { label: '今日信号', value: String(t.signal_count), unit: '条', sub: sigSub, accent: 'var(--gold)' },
@@ -1041,7 +1041,7 @@ window.__BOOT__ = __BOOT_DATA__;
       <div class="kpi" style="--kpi-accent:${k.accent}">
         <div class="k-label">${esc(k.label)}</div>
         <div class="k-value ${k.cls || ''}">${k.value}<small>${esc(k.unit)}</small>${k.chip ? `<span class="k-chip ${k.chipCls}">${k.chip}</span>` : ''}</div>
-        <div class="k-sub">${k.sub}</div>
+        <div class="k-sub">${esc(k.sub)}</div>
       </div>`).join('');
   }
 

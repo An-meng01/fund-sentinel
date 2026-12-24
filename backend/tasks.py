@@ -62,10 +62,12 @@ def run_update(db: Database, cfg: Config) -> dict:
     return {"ok_funds": ok_funds, "fail_funds": fail_funds, "nav_rows": nav_rows_total, "eva_count": eva_count, "eva_err": eva_err}
 
 
-def run_check(db: Database, cfg: Config, date: str | None = None) -> dict:
-    """跑规则引擎；返回 {"date", "created", "new"}。"""
+def run_check(db: Database, cfg: Config, date: str | None = None, supersede: bool = False) -> dict:
+    """跑规则引擎；返回 {"date", "created", "new"}。supersede=True 先把该日旧建议标记失效。"""
     snap = portfolio_snapshot(db, cfg)
     today = date or snap["date"] or datetime.now().strftime("%Y-%m-%d")
+    if supersede:
+        db.supersede_signals(today)
     created = run_rules(db, cfg, today)
     new = [s for s in created if s["created"]]
     db.log_run("check", datetime.now().strftime("%Y-%m-%d"), "ok", f"date={today} fired={len(new)} scanned={len(created)}")
@@ -125,8 +127,9 @@ def run_daily(db: Database, cfg: Config) -> dict:
 
 
 def _refresh_after_ledger(db: Database, cfg: Config) -> dict:
-    """交易流水变化后：重算规则信号 → 刷新日报与静态看板（不联网抓净值）。"""
-    c = run_check(db, cfg)
+    """交易流水变化后：旧信号标记失效 → 重算规则信号 → 刷新日报与静态看板（不联网抓净值）。"""
+    snap = portfolio_snapshot(db, cfg)
+    c = run_check(db, cfg, date=snap.get("date"), supersede=True)
     path = run_report(db, cfg)
     dpath = write_dashboard_static(db, cfg)
     return {"new_signals": len(c["new"]), "signal_date": c["date"], "report": path.name, "dashboard": dpath.name}

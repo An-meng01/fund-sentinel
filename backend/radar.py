@@ -39,6 +39,10 @@ def build_radar(db, cfg: Config, top_n: int | None = None, max_percentile: float
     return items[:top_n] if top_n and top_n > 0 else items
 
 
+def _fmt_pct(v, digits: int = 1) -> str:
+    return "—" if v is None else f"{float(v):.{digits}%}"
+
+
 def radar_table(items: list[dict]) -> str:
     if not items:
         return "_暂无估值数据，请先执行 `python -m backend update`。_"
@@ -47,11 +51,12 @@ def radar_table(items: list[dict]) -> str:
         "|---:|---|---|---:|---:|---:|---:|---:|---|---|",
     ]
     for i, it in enumerate(items, 1):
+        pe = "—" if it["pe"] is None else f"{float(it['pe']):.2f}"
+        pb = "—" if it["pb"] is None else f"{float(it['pb']):.2f}"
         lines.append(
-            f"| {i} | {it['name']} | {it['index_code']} | {it['pe'] if it['pe'] is not None else '—'} | "
-            f"{it['pb'] if it['pb'] is not None else '—'} | {it['pe_pct']:.1%} | "
-            f"{(it['pb_pct'] if it['pb_pct'] is not None else float('nan')):.1%} | "
-            f"{(it['dividend_yield'] if it['dividend_yield'] is not None else float('nan')):.2%} | "
+            f"| {i} | {it['name']} | {it['index_code']} | {pe} | {pb} | "
+            f"{_fmt_pct(it['pe_pct'])} | {_fmt_pct(it['pb_pct'])} | "
+            f"{_fmt_pct(it['dividend_yield'], 2)} | "
             f"{EVA_LABELS.get(it['eva_type'], it['eva_type'] or '—')} | {'★' if it['is_tracked'] else ''} |"
         )
     return "\n".join(lines)

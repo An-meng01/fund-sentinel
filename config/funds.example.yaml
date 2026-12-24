@@ -1,15 +1,8 @@
-# ⚠ 示例配置：把本文件复制为 config/funds.yaml 后，填入你自己的份额（shares）、成本（cost）与在途金额（in_transit）
-# config/funds.yaml 已被 .gitignore 忽略，不会把你的真实持仓推到 GitHub。
+# 示例配置：复制为 config/funds.yaml 后填入你自己的真实持仓（真实文件已被 .gitignore 忽略）。
+# 下列基金代码、名称、份额与成本全部是虚构示例，仅用于说明字段格式，不对应任何真实账户。
 # platform: alipay / tiantian（可在 platform_labels 扩展）；市值 = shares × 最新净值 + in_transit
-# 基金哨兵 · 持仓与目标配置
-# 数据来源：
-#   1) 支付宝（platform: alipay）：《基金资产证明》《基金交易明细》，净值截至 2026-12-22，交易截至 2026-12-23
-#   2) 天天基金（platform: tiantian）：账户持仓截图（未标注日期），按 2026-12-23 A股净值 / 2026-12-22 QDII 净值反推份额
-#      - 成本 cost = 资产 − 持仓收益；份额 shares = (资产 − 在途) ÷ 对应净值；在途 in_transit 单独计入市值、不随净值波动
-#      - 006848 资产 2,000 元全部为在途（2 笔），故 shares=0、in_transit=2000；确认份额后请更新
-# cost = 累计净投入，盈亏 = 市值 − cost；市值 = shares × 最新净值 + in_transit
-# tracked_index 用于关联蛋卷指数估值；index_proxy: true 表示用相近指数代理，仅作参考
-as_of: "2026-12-23"
+# cost = 累计净投入，盈亏 = 市值 − cost；tracked_index 关联蛋卷指数估值；index_proxy: true 表示代理指数
+as_of: "2026-01-01"
 
 category_labels:
   bond: 债券
@@ -22,7 +15,7 @@ platform_labels:
   alipay: 支付宝
   tiantian: 天天基金
 
-# 目标比例（对应 2026-12 方案：债 40 / A股 28 / 海外 22 / 黄金 10）
+# 资产配置目标比例（五项之和建议为 1.0）
 category_targets:
   bond: 0.40
   a_core: 0.20
@@ -30,232 +23,52 @@ category_targets:
   overseas: 0.22
   gold: 0.10
 
-holdings:
-  # bond
-  - code: "014086"
-    name: "兴全恒悦180天持有期债券A"
-    category: bond
-    shares: 0
-    cost: 0.00
-    tracked_index: null
-  - code: "014087"
-    name: "兴全恒悦180天持有期债券C"
-    category: bond
-    shares: 0
-    cost: 0.00
-    tracked_index: null
-  - code: "007740"
-    name: "天弘信益债券A"
-    category: bond
-    shares: 0
-    cost: 0.00
-    tracked_index: null
-  # a_core
-  - code: "007339"
-    name: "易方达沪深300ETF联接C"
-    category: a_core
-    shares: 0
-    cost: 0.00
-    tracked_index: "SH000300"
-  - code: "015868"
-    name: "国泰海通中证1000指数增强C"
-    category: a_core
-    shares: 0
-    cost: 0.00
-    tracked_index: "SH000852"
-  - code: "013304"
-    name: "易方达科创创业50联接A"
-    category: a_core
-    shares: 0
-    cost: 0.00
-    tracked_index: "SZ399006"
-    index_proxy: true
-  # a_satellite
-  - code: "001629"
-    name: "天弘中证计算机主题ETF联接A"
-    category: a_satellite
-    shares: 0
-    cost: 0.00
-    tracked_index: "SH000993"
-    index_proxy: true
-  - code: "017175"
-    name: "天弘国证绿色电力ETF联接C"
-    category: a_satellite
-    shares: 0
-    cost: 0.00
-    tracked_index: null
-  - code: "001553"
-    name: "天弘中证证券保险指数C"
-    category: a_satellite
-    shares: 0
-    cost: 0.00
-    tracked_index: "SZ399975"
-    index_proxy: true
-  - code: "008976"
-    name: "富国中证消费50ETF联接C"
-    category: a_satellite
-    shares: 0
-    cost: 0.00
-    tracked_index: "SH000932"
-    index_proxy: true
-  - code: "006241"
-    name: "国联医疗健康精选混合C"
-    category: a_satellite
-    shares: 0
-    cost: 0.00
-    tracked_index: "SZ399989"
-    index_proxy: true
-  - code: "023918"
-    name: "华夏国证自由现金流ETF联接C"
-    category: a_satellite
-    shares: 0
-    cost: 0.00
-    tracked_index: null
-  - code: "022720"
-    name: "广发港股通央企红利ETF联接C"
-    category: a_satellite
-    shares: 0
-    cost: 0.00
-    tracked_index: "SH000922"
-    index_proxy: true
-  - code: "018957"
-    name: "中航机遇领航混合C"
-    category: a_satellite
-    shares: 0
-    cost: 0.00
-    tracked_index: null
-  - code: "021180"
-    name: "易方达产业机遇混合C"
-    category: a_satellite
-    shares: 0
-    cost: 0.00
-    tracked_index: null
-  - code: "024203"
-    name: "永赢制造升级智选混合C"
-    category: a_satellite
-    shares: 0
-    cost: 0.00
-    tracked_index: null
-  - code: "025547"
-    name: "财通周期优选混合C"
-    category: a_satellite
-    shares: 0
-    cost: 0.00
-    tracked_index: null
-  - code: "009707"
-    name: "工银瑞信新兴制造混合A"
-    category: a_satellite
-    shares: 0
-    cost: 0.00
-    tracked_index: null
-  - code: "002910"
-    name: "易方达供给改革灵活配置混合"
-    category: a_satellite
-    shares: 0
-    cost: 0.00
-    tracked_index: null
-  # overseas
-  - code: "118001"
-    name: "易方达亚洲精选股票（QDII）A"
-    category: overseas
-    shares: 0
-    cost: 0.00
-    tracked_index: null
-  - code: "012922"
-    name: "易方达全球成长精选混合（QDII）C"
-    category: overseas
-    shares: 0
-    cost: 0.00
-    tracked_index: null
-  - code: "017641"
-    name: "摩根标普500指数（QDII）A"
-    category: overseas
-    shares: 0
-    cost: 0.00
-    tracked_index: "SP500"
-  - code: "013309"
-    name: "易方达恒生科技ETF联接（QDII）C"
-    category: overseas
-    shares: 0
-    cost: 0.00
-    tracked_index: "HKHSTECH"
-  - code: "019172"
-    name: "摩根纳斯达克100指数（QDII）A"
-    category: overseas
-    shares: 0
-    cost: 0.00
-    tracked_index: "NDX"
-  - code: "016452"
-    name: "南方纳斯达克100指数（QDII）A"
-    category: overseas
-    shares: 0
-    cost: 0.00
-    tracked_index: "NDX"
-  # gold
-  - code: "022653"
-    name: "华安黄金ETF联接I"
-    category: gold
-    shares: 0
-    cost: 0.00
-    tracked_index: null
-  - code: "008987"
-    name: "广发上海金ETF联接C"
-    category: gold
-    shares: 0
-    cost: 0.00
-    tracked_index: null
+watch_indices: [SH000300, SH000852]
 
-  # ===== 天天基金（platform: tiantian）=====
-  # bond
-  - code: "006848"
-    name: "博时中债5-10农发行A"
+holdings:
+  # 虚构债券示例
+  - code: "900001"
+    name: "示例稳健纯债A"
     category: bond
-    platform: tiantian
-    shares: 0
-    cost: 0.00
-    in_transit: 0.00
+    platform: alipay
+    shares: 1000
+    cost: 1000.00
+    in_transit: 0
     tracked_index: null
-  - code: "020741"
-    name: "华泰保兴安悦债券C"
-    category: bond
-    platform: tiantian
-    shares: 0
-    cost: 0.00
-    in_transit: 0.00
-    tracked_index: null
-  - code: "004264"
-    name: "海富通瑞合纯债A"
-    category: bond
-    platform: tiantian
-    shares: 0
-    cost: 0.00
-    in_transit: 0.00
-    tracked_index: null
-  # overseas
-  - code: "021540"
-    name: "华安法国CAC40ETF发起式联接（QDII）C"
-    category: overseas
-    platform: tiantian
-    shares: 0
-    cost: 0.00
-    in_transit: 0.00
-    tracked_index: null
-  - code: "019075"
-    name: "嘉实全球产业精选混合发起式（QDII）人民币"
-    category: overseas
-    platform: tiantian
-    shares: 0
-    cost: 0.00
-    in_transit: 0.00
-    tracked_index: null
-  # a_satellite
-  - code: "015790"
-    name: "永赢高端装备智选混合发起C"
+  # 虚构A股宽基示例（适合估值定投 + 慢网格）
+  - code: "900002"
+    name: "示例沪深宽基C"
+    category: a_core
+    platform: alipay
+    shares: 500
+    cost: 1000.00
+    in_transit: 0
+    tracked_index: SH000300
+  # 虚构卫星网格示例
+  - code: "900003"
+    name: "示例科技成长C"
     category: a_satellite
     platform: tiantian
-    shares: 0
-    cost: 0.00
-    in_transit: 0.00
+    shares: 200
+    cost: 200.00
+    in_transit: 0
+    tracked_index: SH000688
+    index_proxy: true
+  # 虚构限额QDII示例（只做每日定投，不做网格）
+  - code: "900004"
+    name: "示例海外科技QDII"
+    category: overseas
+    platform: tiantian
+    shares: 300
+    cost: 300.00
+    in_transit: 0
     tracked_index: null
-# 只关注估值、不持有的指数（可选）
-watch_indices: []
+  # 虚构黄金示例
+  - code: "900005"
+    name: "示例黄金联接A"
+    category: gold
+    platform: alipay
+    shares: 100
+    cost: 500.00
+    in_transit: 0
+    tracked_index: null

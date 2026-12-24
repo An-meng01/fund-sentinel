@@ -60,11 +60,13 @@ CREATE TABLE IF NOT EXISTS txn (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     date TEXT NOT NULL,
     code TEXT NOT NULL,
-    kind TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('buy','confirm','sell','dividend','reinvest')),
     amount REAL NOT NULL DEFAULT 0,
     shares REAL NOT NULL DEFAULT 0,
     price REAL,
     fee_rate REAL NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'manual',
+    source_ref TEXT,
     note TEXT NOT NULL DEFAULT '',
     voided INTEGER NOT NULL DEFAULT 0,
     voided_at TEXT,
@@ -76,7 +78,8 @@ CREATE TABLE IF NOT EXISTS dca_plan (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     code TEXT NOT NULL,
     amount REAL NOT NULL,
-    frequency TEXT NOT NULL DEFAULT 'daily',
+    frequency TEXT NOT NULL DEFAULT 'daily'
+        CHECK (frequency IN ('daily','weekly','biweekly','monthly')),
     day_of_week INTEGER,
     day_of_month INTEGER,
     weekdays_only INTEGER NOT NULL DEFAULT 1,
@@ -97,9 +100,14 @@ CREATE TABLE IF NOT EXISTS dca_exec (
     txn_id INTEGER NOT NULL,
     amount REAL NOT NULL,
     created_at TEXT NOT NULL,
-    UNIQUE (plan_id, date)
+    UNIQUE (plan_id, date),
+    FOREIGN KEY (txn_id) REFERENCES txn(id)
 );
 CREATE INDEX IF NOT EXISTS idx_dca_exec_plan ON dca_exec(plan_id, date);
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    applied_at TEXT NOT NULL
+);
 """
 
 
@@ -113,15 +121,62 @@ class Database:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.conn = sqlite3.connect(str(self.path))
         self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA busy_timeout=5000")
+        self.conn.execute("PRAGMA foreign_keys=ON")
+        try:
+            self.conn.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.DatabaseError:
+            pass
+        self._txn_depth = 0
         self.conn.executescript(SCHEMA)
         self._migrate()
-        self.conn.commit()
+        self._commit()
+
+    def _commit(self) -> None:
+        if self._txn_depth == 0:
+            self.conn.commit()
+
+    @contextmanager
+    def transaction(self):
+        """把多表写入放进同一事务：任一异常整体回滚，提交只在最外层发生。"""
+        outer = self._txn_depth == 0
+        if outer:
+            self.conn.execute("BEGIN IMMEDIATE")
+        self._txn_depth += 1
+        try:
+            yield self
+        except BaseException:
+            self._txn_depth -= 1
+            if outer:
+                self.conn.rollback()
+            raise
+        else:
+            self._txn_depth -= 1
+            if outer:
+                self.conn.commit()
 
     def _migrate(self) -> None:
-        """幂等增量迁移：只做加列等安全变更，不改写历史数据。"""
+        """幂等增量迁移：补列/索引，并归档已删除旧规则留下的展示记录。"""
         cols = {str(r["name"]) for r in self.conn.execute("PRAGMA table_info(txn)").fetchall()}
         if "fee_rate" not in cols:
             self.conn.execute("ALTER TABLE txn ADD COLUMN fee_rate REAL NOT NULL DEFAULT 0")
+        if "source" not in cols:
+            self.conn.execute("ALTER TABLE txn ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'")
+        if "source_ref" not in cols:
+            self.conn.execute("ALTER TABLE txn ADD COLUMN source_ref TEXT")
+        self.conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_txn_source_ref "
+            "ON txn(source, source_ref) WHERE source_ref IS NOT NULL AND source_ref <> ''"
+        )
+        # drawdown_buy 已在 v0.9 删除；旧信号不再作为当前建议展示，旧状态不再参与计算。
+        self.conn.execute("UPDATE signal SET status='archived' WHERE rule_id='drawdown_buy' AND status='new'")
+        self.conn.execute("DELETE FROM rule_state WHERE rule_id='drawdown_buy'")
+        # 已应用迁移版本号（后续加列/数据迁移按增量版本追加，幂等记录）。
+        for version in (1, 2):
+            self.conn.execute(
+                "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)",
+                (version, now_str()),
+            )
 
     def close(self) -> None:
         self.conn.close()
@@ -141,7 +196,7 @@ class Database:
             "ON CONFLICT(code,date) DO UPDATE SET unit=excluded.unit, acc=excluded.acc, daily_pct=excluded.daily_pct",
             rows,
         )
-        self.conn.commit()
+        self._commit()
         return len(rows)
 
     def nav_history(self, code: str, limit: int | None = None) -> list[sqlite3.Row]:
@@ -203,7 +258,7 @@ class Database:
             "eva_type=excluded.eva_type, source=excluded.source",
             rows,
         )
-        self.conn.commit()
+        self._commit()
         return len(rows)
 
     def latest_eva_map(self) -> dict[str, sqlite3.Row]:
@@ -224,17 +279,41 @@ class Database:
             "INSERT OR IGNORE INTO signal(date,rule_id,fund_code,action,message,status,created_at) VALUES(?,?,?,?,?,?,?)",
             (date, rule_id, fund_code, action, message, "new", now_str()),
         )
-        self.conn.commit()
+        self._commit()
         return cur.rowcount > 0
 
-    def signals(self, date: str | None = None, limit: int = 50) -> list[sqlite3.Row]:
+    def signals(
+        self,
+        date: str | None = None,
+        limit: int = 50,
+        rule_ids: set[str] | list[str] | tuple[str, ...] | None = None,
+        include_inactive: bool = False,
+    ) -> list[sqlite3.Row]:
+        where: list[str] = []
+        params: list = []
         if date:
-            rows = self.conn.execute(
-                "SELECT * FROM signal WHERE date=? ORDER BY id DESC LIMIT ?", (date, limit)
-            ).fetchall()
-        else:
-            rows = self.conn.execute("SELECT * FROM signal ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-        return list(rows)
+            where.append("date=?")
+            params.append(date)
+        if not include_inactive:
+            where.append("status='new'")
+        if rule_ids is not None:
+            ids = [str(x) for x in rule_ids]
+            if not ids:
+                return []
+            where.append(f"rule_id IN ({','.join('?' for _ in ids)})")
+            params.extend(ids)
+        sql = "SELECT * FROM signal"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY id DESC LIMIT ?"
+        params.append(int(limit))
+        return list(self.conn.execute(sql, params).fetchall())
+
+    def supersede_signals(self, date: str) -> int:
+        """把某评估日已有的当前建议标记为 superseded（账本/配置变化后重建前调用）。"""
+        cur = self.conn.execute("UPDATE signal SET status='superseded' WHERE date=? AND status='new'", (date,))
+        self._commit()
+        return cur.rowcount
 
     def signal_dates(self) -> list[str]:
         return [r[0] for r in self.conn.execute("SELECT DISTINCT date FROM signal ORDER BY date DESC").fetchall()]
@@ -262,7 +341,7 @@ class Database:
             "state_json=excluded.state_json, updated_at=excluded.updated_at",
             (rule_id, key, last, json.dumps(payload, ensure_ascii=False), now_str()),
         )
-        self.conn.commit()
+        self._commit()
 
     # ---------- 交易流水 ----------
     def insert_txn(
@@ -275,14 +354,22 @@ class Database:
         price: float | None,
         note: str,
         fee_rate: float = 0.0,
+        source: str = "manual",
+        source_ref: str | None = None,
     ) -> int:
         cur = self.conn.execute(
-            "INSERT INTO txn(date,code,kind,amount,shares,price,fee_rate,note,voided,created_at) "
-            "VALUES(?,?,?,?,?,?,?,?,0,?)",
-            (date, code, kind, amount, shares, price, fee_rate, note, now_str()),
+            "INSERT INTO txn(date,code,kind,amount,shares,price,fee_rate,source,source_ref,note,voided,created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,0,?)",
+            (date, code, kind, amount, shares, price, fee_rate, source, source_ref, note, now_str()),
         )
-        self.conn.commit()
+        self._commit()
         return int(cur.lastrowid)
+
+    def txn_by_source_ref(self, source: str, source_ref: str) -> sqlite3.Row | None:
+        return self.conn.execute(
+            "SELECT * FROM txn WHERE source=? AND source_ref=? ORDER BY id LIMIT 1",
+            (source, source_ref),
+        ).fetchone()
 
     def txns(self, active_only: bool = True) -> list[sqlite3.Row]:
         sql = "SELECT * FROM txn"
@@ -293,13 +380,13 @@ class Database:
 
     def void_txn(self, txn_id: int) -> bool:
         cur = self.conn.execute("UPDATE txn SET voided=1, voided_at=? WHERE id=? AND voided=0", (now_str(), txn_id))
-        self.conn.commit()
+        self._commit()
         return cur.rowcount > 0
 
     def remove_txn(self, txn_id: int) -> None:
         """仅用于插入后自检失败时回滚新流水。"""
         self.conn.execute("DELETE FROM txn WHERE id=?", (txn_id,))
-        self.conn.commit()
+        self._commit()
 
     # ---------- 定投计划 / 执行 ----------
     def insert_dca_plan(
@@ -323,7 +410,7 @@ class Database:
             (code, amount, frequency, day_of_week, day_of_month, 1 if weekdays_only else 0,
              start_date, active_from, end_date, note, ts, ts),
         )
-        self.conn.commit()
+        self._commit()
         return int(cur.lastrowid)
 
     def dca_plans(self, enabled_only: bool = False) -> list[sqlite3.Row]:
@@ -355,7 +442,7 @@ class Database:
             f"UPDATE dca_plan SET {', '.join(f'{k}=?' for k in cols)}, updated_at=? WHERE id=?",
             vals,
         )
-        self.conn.commit()
+        self._commit()
         return cur.rowcount > 0
 
     def dca_execs(self, plan_id: int | None = None) -> list[sqlite3.Row]:
@@ -379,7 +466,7 @@ class Database:
             "INSERT OR IGNORE INTO dca_exec(plan_id,date,txn_id,amount,created_at) VALUES(?,?,?,?,?)",
             (plan_id, date, txn_id, amount, now_str()),
         )
-        self.conn.commit()
+        self._commit()
         return cur.rowcount > 0
 
     # ---------- 运行日志 ----------
@@ -390,4 +477,4 @@ class Database:
             "created_at=excluded.created_at",
             (task, run_date, status, detail[:2000], now_str()),
         )
-        self.conn.commit()
+        self._commit()

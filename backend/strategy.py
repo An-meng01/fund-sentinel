@@ -186,13 +186,52 @@ def new_grid_state(cfg: Config, h: Holding, db: Database, ref_date: str) -> dict
     }
 
 
+def _sanitize_stored_grid(stored: Any, cfg: Config, h: Holding, db: Database) -> dict | None:
+    """清洗 rule_state 中的网格状态：坏 JSON/越界档位/非法步长一律夹紧，避免索引崩溃。"""
+    if not isinstance(stored, dict):
+        return None
+    try:
+        anchor = float(stored.get("anchor"))
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(anchor) or anchor <= 0:
+        return None
+    try:
+        step = float(stored.get("step") or grid_step(cfg, h, db))
+    except (TypeError, ValueError):
+        step = grid_step(cfg, h, db)
+    if not math.isfinite(step) or not (0.02 <= step <= 0.5):
+        step = grid_step(cfg, h, db)
+    try:
+        last_zone = int(stored.get("last_zone") or 0)
+    except (TypeError, ValueError):
+        last_zone = 0
+    open_levels: set[int] = set()
+    raw_open = stored.get("open_levels")
+    if isinstance(raw_open, (list, tuple, set)):
+        for x in raw_open:
+            try:
+                lv = int(x)
+            except (TypeError, ValueError):
+                continue
+            if 1 <= lv <= len(_TRANCHE_WEIGHTS):
+                open_levels.add(lv)
+    history = stored.get("history")
+    return {
+        "anchor": anchor,
+        "anchor_date": str(stored.get("anchor_date") or ""),
+        "step": step,
+        "open_levels": sorted(open_levels),
+        "last_zone": max(0, min(len(_TRANCHE_WEIGHTS), last_zone)),
+        "history": list(history) if isinstance(history, list) else [],
+    }
+
+
 def load_grid_state(db: Database, cfg: Config, h: Holding, ref_date: str) -> dict:
-    """读取已保存锚点；不存在时按参考日净值给出临时锚点（不写库）。"""
+    """读取已保存锚点；不存在或损坏时按参考日净值给出临时锚点（不写库）。"""
     stored = db.get_state(GRID_STATE_RULE, h.code)
-    if stored and stored.get("anchor") is not None:
-        state = dict(stored)
-        state["open_levels"] = [int(x) for x in (state.get("open_levels") or [])]
-        state["history"] = list(state.get("history") or [])
+    state = _sanitize_stored_grid(stored, cfg, h, db)
+    if state is not None:
         return state
     return new_grid_state(cfg, h, db, ref_date)
 
@@ -230,7 +269,7 @@ def sell_trigger_nav(anchor: float, step: float, level: int) -> float:
 
 def _suggested_sell(state: dict, nav: float, anchor: float, step: float, budget: float) -> dict | None:
     """根据尚未卖出的档位，从高到低找第一个达到反弹卖出线的档位。"""
-    open_levels = sorted({int(x) for x in (state.get("open_levels") or [])})
+    open_levels = sorted({int(x) for x in (state.get("open_levels") or []) if 1 <= int(x) <= len(_TRANCHE_WEIGHTS)})
     for level in open_levels:
         trigger = sell_trigger_nav(anchor, step, level)
         if nav >= trigger:
@@ -254,11 +293,9 @@ def _set_anchor_history(state: dict, anchor: float, anchor_date: str, reason: st
 def maybe_rebase_grid(db: Database, cfg: Config, h: Holding, latest_nav: float, nav_date: str, today: str, eva: Any) -> dict | None:
     """满周期且不下跌、不贵时上移锚点；返回 rebase 事件或 None。"""
     stored = db.get_state(GRID_STATE_RULE, h.code)
-    if not stored or stored.get("anchor") is None:
+    state = _sanitize_stored_grid(stored, cfg, h, db)
+    if state is None:
         return None
-    state = dict(stored)
-    state["open_levels"] = [int(x) for x in (state.get("open_levels") or [])]
-    state["history"] = list(state.get("history") or [])
     anchor = float(state["anchor"])
     step = float(state.get("step") or grid_step(cfg, h, db))
     review_days = int(cfg.strategy.get("review_days") or 180)
@@ -461,6 +498,8 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
                         levels_out.append(lv)
                     score = val["composite"] if val else None
                     valuation_block = role == "core_value" and score is not None and score >= 0.80
+                    open_levels = {int(x) for x in (state.get("open_levels") or []) if 1 <= int(x) <= len(_TRANCHE_WEIGHTS)}
+                    last_zone = int(state.get("last_zone") or 0)
                     sell_hint = _suggested_sell(state, nav, float(a), step, grid_budget)
                     if sell_hint is not None:
                         action_kind, action = "sell", f"反弹卖第{sell_hint['level']}档"
@@ -472,11 +511,17 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
                     elif valuation_block:
                         action_kind, action = "pause", "估值偏高暂停网格"
                         reason = f"估值综合分 {score:.0%} ≥ 80%，慢网格暂停买入；估值定投倍数同步降档。"
-                    elif zone > 0:
+                    elif zone > last_zone and zone not in open_levels:
                         lv = levels[zone - 1]
                         action_kind, action = "buy", f"第{zone}档买入"
                         amount = float(lv["amount_yuan"])
                         reason = f"净值 {nav:.4f} 跌破第{zone}档 {lv['nav']:.4f}（较锚点 -{lv['drop_pct']:.1%}）；买入该档预算 {lv['ratio']:.0%}，不一次打光。"
+                    elif zone > 0 and zone in open_levels:
+                        action_kind, action = "hold", f"第{zone}档已买入，等待反弹"
+                        reason = f"净值 {nav:.4f} 仍处在第{zone}档区间；该档已触发且尚未到卖出线，同一档不重复买入。"
+                    elif zone > 0:
+                        action_kind, action = "hold", f"第{zone}档已触发，不重复买入"
+                        reason = f"净值 {nav:.4f} 处于第{zone}档，但该档此前已触发或当时受超配/估值限制未执行；不重复提示同一档买入。"
                     elif val and val["mult"] not in (None, 1.0) and role == "core_value":
                         action_kind, action = "dca", f"估值定投 {val['mult']:g}x"
                         reason = f"估值综合分 {val['composite']:.0%}，按估值定投倍数 {val['mult']:g}x 执行；网格等待回落至第1档 {levels[0]['nav']:.4f}。"

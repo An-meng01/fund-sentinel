@@ -1038,8 +1038,8 @@ class TestLedger(unittest.TestCase):
         self.assertEqual(txns[0]["code"], "000002")
         sell_txn = next(t for t in txns if t["kind"] == "sell")
         self.assertAlmostEqual(sell_txn["realized_pnl"], 16.0)
-        pending_txn = next(t for t in txns if t["code"] == "000001" and t["kind"] == "buy" and t["pending"])
-        self.assertEqual(pending_txn["amount"], 100.0)
+        buy_txn = next(t for t in txns if t["code"] == "000001" and t["kind"] == "buy" and t["amount"] == 100.0)
+        self.assertFalse(buy_txn["pending"])
 
         # 日报/看板同步展示操作记录
         from backend.dashboard import build_dashboard_data
@@ -1134,7 +1134,7 @@ class TestLedger(unittest.TestCase):
         txns = list_transactions(self.db, self.cfg, limit=None, today="2026-12-24")
         buy = next(x for x in txns if x["kind"] == "buy")
         confirm = next(x for x in txns if x["kind"] == "confirm")
-        self.assertTrue(buy["pending"])
+        self.assertFalse(buy["pending"])
         self.assertFalse(buy["auto_confirmed"])
         self.assertFalse(confirm["pending"])
         self.assertAlmostEqual(confirm["shares"], 80.0)
@@ -1273,6 +1273,205 @@ class TestTasks(unittest.TestCase):
         self.assertIn("signals=0", row["detail"])
         self.assertIn("report=daily-2026-12-23.md", row["detail"])
         self.assertIn("push=skipped", row["detail"])
+
+
+class TestAuditRegressions(unittest.TestCase):
+    """2026-12-24 技术审计中确认的 P0/P1/P2 缺陷回归测试。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self._dbs: list[Database] = []
+
+    def tearDown(self):
+        for db in self._dbs:
+            try:
+                db.close()
+            except Exception:
+                pass
+        close_dbs()
+        self._tmp.cleanup()
+
+    def _env(self, holdings, rules, targets=None, strategy=None) -> tuple[Database, object]:
+        db = make_env(self.tmp, holdings, rules, targets=targets, strategy=strategy)
+        self._dbs.append(db)
+        return db, load_config(self.tmp)
+
+    def test_grid_blocked_buy_does_not_leave_ghost_sell(self):
+        holdings = [{"code": "G1", "name": "核心网格", "category": "a_core", "shares": 100, "cost": 100, "tracked_index": "SH000300"}]
+        strategy = {"review_days": 30, "funds": {"G1": {"role": "core_value", "grid_budget": 1000, "grid_step": 0.10}}}
+        db, cfg = self._env(holdings, [{"id": "grid", "enabled": True}], targets={"a_core": 1.0}, strategy=strategy)
+        db.upsert_nav([("G1", "2026-12-22", 1.0, 1.0, 0.0), ("G1", "2026-12-23", 1.0, 1.0, 0.0)])
+        db.upsert_index_eva([{"index_code": "SH000300", "date": "2026-12-23", "name": "沪深300", "pe": 20.0, "pb": 3.0,
+                              "pe_pct": 0.90, "pb_pct": 0.90, "dividend_yield": 0.02, "eva_type": "high", "source": "test"}])
+        run_rules(db, cfg, "2026-12-23")
+        db.upsert_nav([("G1", "2026-12-24", 0.89, 0.89, -0.11)])
+        sig = [s for s in run_rules(db, cfg, "2026-12-24") if s["rule_id"] == "grid"]
+        self.assertEqual(sig, [])  # 估值 ≥80% 阻断买入
+        self.assertEqual(db.get_state("strategy_grid", "G1")["open_levels"], [])
+        # 反弹到卖出线也不能出现幽灵卖出
+        db.upsert_nav([("G1", "2026-12-25", 1.01, 1.01, 0.13)])
+        sig2 = [s for s in run_rules(db, cfg, "2026-12-25") if s["rule_id"] == "grid"]
+        self.assertEqual(sig2, [])
+
+    def test_strategy_does_not_repeat_buy_after_grid_triggered(self):
+        from backend.calc import portfolio_snapshot
+        from backend.strategy import build_strategies
+
+        holdings = [{"code": "G2", "name": "卫星网格C", "category": "a_satellite", "shares": 100, "cost": 100}]
+        strategy = {"review_days": 30, "funds": {"G2": {"role": "grid", "grid_budget": 1000, "grid_step": 0.10}}}
+        db, cfg = self._env(holdings, [{"id": "grid", "enabled": True}], targets={"a_satellite": 1.0}, strategy=strategy)
+        db.upsert_nav([("G2", "2026-12-22", 1.0, 1.0, 0.0), ("G2", "2026-12-23", 1.0, 1.0, 0.0)])
+        run_rules(db, cfg, "2026-12-23")
+        db.upsert_nav([("G2", "2026-12-24", 0.89, 0.89, -0.11)])
+        # 规则尚未触发前，策略页应提示第 1 档买入
+        s1 = next(s for s in build_strategies(db, cfg, portfolio_snapshot(db, cfg)) if s["code"] == "G2")
+        self.assertEqual(s1["action_kind"], "buy")
+        sig = [s for s in run_rules(db, cfg, "2026-12-24") if s["rule_id"] == "grid"]
+        self.assertEqual([s["action"] for s in sig], ["grid_buy_l1"])
+        # 次日同处第 1 档：规则不再发信号，策略也不再每天喊买入
+        db.upsert_nav([("G2", "2026-12-25", 0.89, 0.89, 0.0)])
+        sig2 = [s for s in run_rules(db, cfg, "2026-12-25") if s["rule_id"] == "grid"]
+        self.assertEqual(sig2, [])
+        s2 = next(s for s in build_strategies(db, cfg, portfolio_snapshot(db, cfg)) if s["code"] == "G2")
+        self.assertEqual(s2["action_kind"], "hold")
+        self.assertIn("已买入", s2["action"])
+
+    def test_dca_transaction_rolls_back_and_retry_is_idempotent(self):
+        from unittest.mock import patch
+
+        from backend import dca
+        from backend.db import Database as DbClass
+
+        holdings = [{"code": "D1", "name": "限额纳指定投", "category": "overseas", "shares": 0, "cost": 0}]
+        db, cfg = self._env(holdings, [], targets={"overseas": 1.0},
+                            strategy={"limited_dca_codes": ["D1"], "funds": {"D1": {"role": "dca_limited"}}})
+        db.upsert_nav([("D1", d, 1.0, 1.0, 0.0) for d in ("2026-12-24", "2026-12-25")])
+        dca.create_plan(db, cfg, {"code": "D1", "amount": 100, "frequency": "daily", "start_date": "2026-12-24"}, today="2026-12-24")
+        with patch.object(DbClass, "insert_dca_exec", side_effect=RuntimeError("simulated crash")):
+            with self.assertRaises(RuntimeError):
+                dca.apply_due_plans(db, cfg, today="2026-12-25")
+        self.assertEqual(len(db.txns()), 0)
+        self.assertEqual(len(db.dca_execs(1)), 0)
+        r = dca.apply_due_plans(db, cfg, today="2026-12-25")
+        self.assertEqual(len(r["created"]), 1)
+        self.assertEqual(len(db.txns()), 1)
+        self.assertEqual(len(db.dca_execs(1)), 1)
+        row = db.txns()[0]
+        self.assertEqual(row["source"], "dca")
+        self.assertEqual(row["source_ref"], "dca:1:2026-12-25")
+        # 再跑一次幂等
+        r2 = dca.apply_due_plans(db, cfg, today="2026-12-25")
+        self.assertEqual(len(r2["created"]), 0)
+        self.assertEqual(len(db.txns()), 1)
+
+    def test_removed_fund_with_history_does_not_break_replay(self):
+        import yaml
+
+        from backend.ledger import add_transaction, effective_holdings, list_transactions
+
+        holdings = [{"code": "R1", "name": "待移除基金", "category": "a_satellite", "shares": 0, "cost": 0}]
+        db, cfg = self._env(holdings, [], targets={"a_satellite": 1.0})
+        add_transaction(db, cfg, {"code": "R1", "kind": "buy", "date": "2026-12-24", "amount": 100, "shares": 100}, today="2026-12-24")
+        funds_doc = yaml.safe_load((self.tmp / "config" / "funds.yaml").read_text(encoding="utf-8"))
+        funds_doc["holdings"] = []
+        (self.tmp / "config" / "funds.yaml").write_text(yaml.safe_dump(funds_doc, allow_unicode=True), encoding="utf-8")
+        cfg2 = load_config(self.tmp)
+        self.assertEqual(effective_holdings(db, cfg2, today="2026-12-24"), [])
+        txns = list_transactions(db, cfg2, limit=None, today="2026-12-24")
+        self.assertEqual(len(txns), 1)
+        self.assertEqual(txns[0]["code"], "R1")
+
+    def test_corrupted_rule_state_is_sanitized(self):
+        holdings = [{"code": "G3", "name": "网格状态测试", "category": "a_satellite", "shares": 100, "cost": 100}]
+        strategy = {"funds": {"G3": {"role": "grid", "grid_budget": 1000, "grid_step": 0.10}}}
+        rules = [{"id": "grid", "enabled": True}, {"id": "take_profit", "enabled": True, "categories": ["a_satellite"],
+                  "tiers": [{"gain": 0.3, "sell_ratio": 0.5}], "cooldown_days": 7}]
+        db, cfg = self._env(holdings, rules, targets={"a_satellite": 1.0}, strategy=strategy)
+        db.upsert_nav([("G3", "2026-12-23", 1.0, 1.0, 0.0), ("G3", "2026-12-24", 0.89, 0.89, -0.11)])
+        db.set_state("strategy_grid", "G3", {"anchor": 1.0, "anchor_date": "2026-12-23", "step": 0.1,
+                                             "open_levels": [99, -3, "bad"], "last_zone": 99, "history": "bad"})
+        db.set_state("take_profit", "G3", {"tier": 99, "last_fired": "2020-01-01"})
+        sig = run_rules(db, cfg, "2026-12-24")  # 不应 IndexError
+        self.assertTrue(isinstance(sig, list))
+        state = db.get_state("strategy_grid", "G3")
+        self.assertEqual(state["open_levels"], [])
+        self.assertEqual(state["last_zone"], 1)
+
+    def test_danjuan_dividend_and_cross_year(self):
+        from backend.fetch.danjuan import _norm_date, _to_div_yield
+
+        self.assertAlmostEqual(_to_div_yield(0.4), 0.004)
+        self.assertAlmostEqual(_to_div_yield(3.4), 0.034)
+        self.assertIsNone(_to_div_yield("--"))
+        self.assertEqual(_norm_date("12-31", "2027-01-01"), "2026-12-31")
+        self.assertEqual(_norm_date("1-5", "2026-12-24"), "2026-01-05")
+
+    def test_eastmoney_multiline_and_bad_return_does_not_drop_nav(self):
+        text = (
+            'var fS_name = "测试基金";\nvar Data_netWorthTrend = [\n'
+            '{"x":1797955200000,"y":1.5,"equityReturn":"--"},\n'
+            '{"x":1797868800000,"y":1.47,"equityReturn":-1.5}\n];\n'
+            'var Data_ACWorthTrend = [\n[1797955200000,2.0]\n];\n'
+        )
+        name, rows = parse_pingzhong(text)
+        self.assertEqual(name, "测试基金")
+        self.assertEqual(len(rows), 2)
+        self.assertIsNone(rows[0][3])
+        self.assertAlmostEqual(rows[1][3], -0.015)
+
+    def test_radar_table_handles_missing_values(self):
+        from backend.radar import radar_table
+
+        md = radar_table([{"name": "测试指数", "index_code": "TEST", "pe": None, "pb": None, "pe_pct": 0.1,
+                           "pb_pct": None, "dividend_yield": None, "eva_type": "", "is_tracked": False}])
+        self.assertNotIn("nan", md.lower())
+        self.assertIn("—", md)
+
+    def test_config_validation_rejects_duplicates_and_bad_values(self):
+        import yaml
+
+        from backend.config import ConfigError
+
+        db, _ = self._env([{"code": "C1", "name": "宽基", "category": "a_core", "shares": 1, "cost": 1}],
+                          [{"id": "valuation_dca", "enabled": True}], targets={"a_core": 1.0})
+        funds_path = self.tmp / "config" / "funds.yaml"
+        docs = yaml.safe_load(funds_path.read_text(encoding="utf-8"))
+        docs["holdings"].append(dict(docs["holdings"][0]))
+        funds_path.write_text(yaml.safe_dump(docs, allow_unicode=True), encoding="utf-8")
+        with self.assertRaises(ConfigError):
+            load_config(self.tmp)
+        docs["holdings"].pop()
+        docs["holdings"][0]["shares"] = -1
+        funds_path.write_text(yaml.safe_dump(docs, allow_unicode=True), encoding="utf-8")
+        with self.assertRaises(ConfigError):
+            load_config(self.tmp)
+
+    def test_legacy_rule_signals_hidden_and_archived(self):
+        from backend.dashboard import build_dashboard_data
+        from backend.presenters import KNOWN_RULE_IDS
+        from backend.report import build_report
+
+        holdings = [{"code": "S1", "name": "宽基C", "category": "a_core", "shares": 100, "cost": 100}]
+        db, cfg = self._env(holdings, [], targets={"a_core": 1.0})
+        db.upsert_nav([("S1", "2026-12-23", 1.2, 1.2, 0.0)])
+        db.add_signal("2026-12-23", "drawdown_buy", "S1", "drawdown_buy", "旧规则回撤加仓 999 元")
+        self.assertEqual(db.signals(date="2026-12-23", rule_ids=KNOWN_RULE_IDS), [])
+        _, md = build_report(db, cfg, date="2026-12-23")
+        self.assertNotIn("回撤加仓 999", md)
+        data = build_dashboard_data(db, cfg, include_nav=False)
+        self.assertEqual(data["signals"], [])
+        db._migrate()
+        db.conn.commit()
+        self.assertEqual(db.signals(date="2026-12-23", include_inactive=False), [])
+
+    def test_supersede_signals_removes_stale_current_text(self):
+        holdings = [{"code": "S2", "name": "宽基C", "category": "a_core", "shares": 100, "cost": 100}]
+        db, _ = self._env(holdings, [], targets={"a_core": 1.0})
+        db.add_signal("2026-12-23", "grid", "S2", "grid_buy_l1", "旧金额 999 元")
+        self.assertEqual(len(db.signals(date="2026-12-23")), 1)
+        self.assertEqual(db.supersede_signals("2026-12-23"), 1)
+        self.assertEqual(db.signals(date="2026-12-23"), [])
 
 
 if __name__ == "__main__":

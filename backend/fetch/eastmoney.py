@@ -15,8 +15,8 @@ from datetime import datetime, timedelta, timezone
 URL = "https://fund.eastmoney.com/pingzhongdata/{code}.js"
 CN_TZ = timezone(timedelta(hours=8))
 
-_RE_NAV = re.compile(r"Data_netWorthTrend\s*=\s*(\[.*?\]);")
-_RE_ACC = re.compile(r"Data_ACWorthTrend\s*=\s*(\[.*?\]);")
+_RE_NAV = re.compile(r"Data_netWorthTrend\s*=\s*(\[.*?\]);", re.S)
+_RE_ACC = re.compile(r"Data_ACWorthTrend\s*=\s*(\[.*?\]);", re.S)
 _RE_NAME = re.compile(r"fS_name\s*=\s*\"(.*?)\"")
 
 
@@ -60,11 +60,16 @@ def parse_pingzhong(text: str) -> tuple[str | None, list[tuple[str, float, float
         try:
             d = _ts_to_date(item["x"])
             unit = float(item["y"])
-            eq = item.get("equityReturn")
-            # equityReturn 的量纲是"百分数"（-2.21 表示 -2.21%），统一存为小数
-            pct = float(eq) / 100.0 if eq not in (None, "") else None
         except (KeyError, TypeError, ValueError):
             continue
+        eq = item.get("equityReturn")
+        # equityReturn 的量纲是"百分数"（-2.21 表示 -2.21%）；缺失、"--" 或脏值只置空涨跌幅，不丢净值。
+        pct = None
+        if eq not in (None, "", "--"):
+            try:
+                pct = float(eq) / 100.0
+            except (TypeError, ValueError):
+                pct = None
         rows.append((d, unit, acc_map.get(d), pct))
     mname = _RE_NAME.search(text)
     name = mname.group(1) if mname else None

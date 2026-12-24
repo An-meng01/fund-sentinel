@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -42,6 +43,8 @@ from .tasks import (
 
 
 def make_handler(root: Path | str | None = None):
+    max_body = 1_000_000
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "FundSentinel"
         protocol_version = "HTTP/1.1"
@@ -55,6 +58,9 @@ def make_handler(root: Path | str | None = None):
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             if self.command != "HEAD":
@@ -63,13 +69,33 @@ def make_handler(root: Path | str | None = None):
         def _json(self, obj, code: int = 200) -> None:
             self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
+        def _internal(self, prefix: str, exc: Exception) -> None:
+            logging.getLogger("web").exception("%s: %s", prefix, exc)
+            self._json({"ok": False, "message": f"{prefix}（详细错误已记录到服务日志）"}, 500)
+
         def _read_json(self) -> dict:
-            length = int(self.headers.get("Content-Length") or "0")
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+            except ValueError as exc:
+                raise ValueError("Content-Length 无效") from exc
+            if length < 0:
+                raise ValueError("Content-Length 无效")
+            if length > max_body:
+                raise ValueError("请求体过大（上限 1 MB）")
+            if length and "application/json" not in (self.headers.get("Content-Type") or "").lower():
+                raise ValueError("Content-Type 必须为 application/json")
             raw = self.rfile.read(length) if length else b"{}"
             payload = json.loads(raw.decode("utf-8") or "{}")
             if not isinstance(payload, dict):
                 raise ValueError("请求体必须是 JSON 对象")
             return payload
+
+        def _cross_origin(self) -> bool:
+            """浏览器跨站请求会带 Origin；Host 不一致的写操作直接拒绝（防 CSRF/DNS rebinding）。"""
+            origin = self.headers.get("Origin")
+            if not origin:
+                return False
+            return urlparse(origin).netloc != (self.headers.get("Host") or "")
 
         # ---- GET ----
         def do_GET(self):
@@ -79,7 +105,7 @@ def make_handler(root: Path | str | None = None):
                 try:
                     html = render_dashboard({"live": True})
                 except OSError as exc:
-                    self._json({"ok": False, "message": f"前端文件缺失：{exc}"}, 500)
+                    self._internal("前端文件缺失", exc)
                     return
                 self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
                 return
@@ -96,7 +122,7 @@ def make_handler(root: Path | str | None = None):
                     data["live"] = True
                     self._json({"ok": True, "data": data})
                 except Exception as exc:  # noqa: BLE001
-                    self._json({"ok": False, "message": str(exc)}, 500)
+                    self._internal("读取请求失败", exc)
                 return
             if path == "/api/nav":
                 qs = parse_qs(url.query)
@@ -116,7 +142,7 @@ def make_handler(root: Path | str | None = None):
                     series = [{"d": r["date"], "u": r["unit"], "p": r["daily_pct"]} for r in rows if r["unit"] is not None]
                     self._json({"ok": True, "code": code, "series": series})
                 except Exception as exc:  # noqa: BLE001
-                    self._json({"ok": False, "message": str(exc)}, 500)
+                    self._internal("读取请求失败", exc)
                 return
             if path == "/api/transactions":
                 qs = parse_qs(url.query)
@@ -133,7 +159,7 @@ def make_handler(root: Path | str | None = None):
                 except ledger.LedgerError as exc:
                     self._json({"ok": False, "message": str(exc)}, 400)
                 except Exception as exc:  # noqa: BLE001
-                    self._json({"ok": False, "message": str(exc)}, 500)
+                    self._internal("读取请求失败", exc)
                 return
             if path == "/api/dca-plans":
                 try:
@@ -142,12 +168,15 @@ def make_handler(root: Path | str | None = None):
                         plans = dca.list_plans(db, cfg)
                     self._json({"ok": True, "plans": plans})
                 except Exception as exc:  # noqa: BLE001
-                    self._json({"ok": False, "message": str(exc)}, 500)
+                    self._internal("读取请求失败", exc)
                 return
             self._json({"ok": False, "message": "not found"}, 404)
 
         # ---- POST ----
         def do_POST(self):
+            if self._cross_origin():
+                self._json({"ok": False, "message": "拒绝跨站写请求"}, 403)
+                return
             url = urlparse(self.path)
             if url.path not in ("/api/run", "/api/transactions", "/api/dca-plans", "/api/strategy/reset-anchor"):
                 self._json({"ok": False, "message": "not found"}, 404)
@@ -163,7 +192,7 @@ def make_handler(root: Path | str | None = None):
                     result = run_task(task, root)
                     self._json(result, 200 if result.get("ok") else 400)
                 except Exception as exc:  # noqa: BLE001
-                    self._json({"ok": False, "message": f"任务执行失败：{exc}"}, 500)
+                    self._internal("任务执行失败", exc)
                 return
             if url.path == "/api/dca-plans":
                 try:
@@ -172,7 +201,7 @@ def make_handler(root: Path | str | None = None):
                 except dca.DcaError as exc:
                     self._json({"ok": False, "message": str(exc)}, 400)
                 except Exception as exc:  # noqa: BLE001
-                    self._json({"ok": False, "message": f"保存定投计划失败：{exc}"}, 500)
+                    self._internal("保存定投计划失败", exc)
                 return
             if url.path == "/api/strategy/reset-anchor":
                 try:
@@ -181,7 +210,7 @@ def make_handler(root: Path | str | None = None):
                 except strategy.StrategyError as exc:
                     self._json({"ok": False, "message": str(exc)}, 400)
                 except Exception as exc:  # noqa: BLE001
-                    self._json({"ok": False, "message": f"重设锚点失败：{exc}"}, 500)
+                    self._internal("重设锚点失败", exc)
                 return
             try:
                 result = apply_transaction(payload, root)
@@ -189,10 +218,13 @@ def make_handler(root: Path | str | None = None):
             except ledger.LedgerError as exc:
                 self._json({"ok": False, "message": str(exc)}, 400)
             except Exception as exc:  # noqa: BLE001
-                self._json({"ok": False, "message": f"保存操作失败：{exc}"}, 500)
+                self._internal("保存操作失败", exc)
 
         # ---- PATCH ----
         def do_PATCH(self):
+            if self._cross_origin():
+                self._json({"ok": False, "message": "拒绝跨站写请求"}, 403)
+                return
             url = urlparse(self.path)
             prefix = "/api/dca-plans/"
             if not url.path.startswith(prefix):
@@ -217,10 +249,13 @@ def make_handler(root: Path | str | None = None):
             except dca.DcaError as exc:
                 self._json({"ok": False, "message": str(exc)}, 400)
             except Exception as exc:  # noqa: BLE001
-                self._json({"ok": False, "message": f"更新定投计划失败：{exc}"}, 500)
+                self._internal("更新定投计划失败", exc)
 
         # ---- DELETE ----
         def do_DELETE(self):
+            if self._cross_origin():
+                self._json({"ok": False, "message": "拒绝跨站写请求"}, 403)
+                return
             url = urlparse(self.path)
             txn_prefix = "/api/transactions/"
             plan_prefix = "/api/dca-plans/"
@@ -247,7 +282,7 @@ def make_handler(root: Path | str | None = None):
             except ledger.LedgerError as exc:
                 self._json({"ok": False, "message": str(exc)}, 400)
             except Exception as exc:  # noqa: BLE001
-                self._json({"ok": False, "message": f"撤销操作失败：{exc}"}, 500)
+                self._internal("撤销操作失败", exc)
 
         def _disable_dca_plan(self, url, prefix: str) -> None:
             raw_id = url.path[len(prefix):].strip("/")
@@ -264,13 +299,15 @@ def make_handler(root: Path | str | None = None):
             except dca.DcaError as exc:
                 self._json({"ok": False, "message": str(exc)}, 400)
             except Exception as exc:  # noqa: BLE001
-                self._json({"ok": False, "message": f"停用定投计划失败：{exc}"}, 500)
+                self._internal("停用定投计划失败", exc)
 
     return Handler
 
 
 def serve(root: Path | str | None = None, host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True) -> None:
     root_path = Path(root) if root else None
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        print("警告：正在监听非本机地址，看板没有登录鉴权，同网段设备可访问并写入本地账本；请仅在可信网络使用。")
     httpd = ThreadingHTTPServer((host, port), make_handler(root_path))
     url = f"http://{host}:{port}/"
     print(f"基金哨兵看板已启动：{url}")

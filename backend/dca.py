@@ -330,18 +330,26 @@ def apply_due_plans(db: Database, cfg: Config, today: str | None = None) -> dict
                 continue
             amount = round(float(plan["amount"]), 2)
             note = f"定投计划#{int(plan['id'])} · {schedule_label(plan)}"
-            result = ledger.add_transaction(
-                db,
-                cfg,
-                {"code": code, "kind": "buy", "date": ds, "amount": amount, "note": note},
-                today=today,
-            )
-            txn_id = int(result["transaction"]["id"])
-            inserted = db.insert_dca_exec(int(plan["id"]), ds, txn_id, amount)
-            if not inserted:
-                # 极端并发/重复：回滚刚写入的流水，保持幂等。
-                db.remove_txn(txn_id)
+            ref = f"dca:{int(plan['id'])}:{ds}"
+            existing = db.txn_by_source_ref("dca", ref)
+            if existing is not None:
+                # 历史版本若在两步提交间中断，这里只补执行记录，不再写第二笔流水。
+                with db.transaction():
+                    db.insert_dca_exec(int(plan["id"]), ds, int(existing["id"]), amount)
+                done.add(ds)
                 continue
+            with db.transaction():
+                result = ledger.add_transaction(
+                    db,
+                    cfg,
+                    {"code": code, "kind": "buy", "date": ds, "amount": amount, "note": note},
+                    today=today,
+                    source="dca",
+                    source_ref=ref,
+                )
+                txn_id = int(result["transaction"]["id"])
+                if not db.insert_dca_exec(int(plan["id"]), ds, txn_id, amount):
+                    raise RuntimeError(f"定投执行记录冲突：计划 #{int(plan['id'])} {ds}")
             done.add(ds)
             created.append(
                 {

@@ -85,7 +85,9 @@ def replay(holdings: list[Holding], txns: list) -> tuple[dict[str, HoldingState]
         kind = str(row["kind"])
         st = states.get(code)
         if st is None:
-            raise LedgerError(f"交易记录引用了不存在的基金：{code}")
+            # 基金已从 funds.yaml 移除但历史流水仍保留：以零期初重放，不阻断全局读取。
+            st = HoldingState(shares=0.0, cost=0.0, in_transit=0.0)
+            states[code] = st
         amount = float(row["amount"] or 0.0)
         shares = float(row["shares"] or 0.0)
         realized: float | None = None
@@ -167,6 +169,11 @@ def _resolve_pending_buys(db: Database, rows: list, today: str) -> tuple[list, d
     for row in ordered:
         rid = int(row["id"])
         lot = lots_by_id.get(rid)
+        if lot is not None and lot["touched"]:
+            # 手动确认已覆盖（或部分覆盖）该买入：按剩余未确认额派生 pending，不再显示整笔在途。
+            auto_meta[rid] = {"pending": lot["left"] > _EPS}
+            resolved.append(row)
+            continue
         if lot is not None and not lot["touched"] and str(row["date"]) < today:
             nav = db.nav_on_or_after(str(row["code"]), str(row["date"]), today)
             if nav is not None:
@@ -199,7 +206,8 @@ def _resolved_replay(
     for rid, extra in auto_meta.items():
         entry = meta.setdefault(rid, {})
         entry.update(extra)
-        entry["pending"] = False
+        if extra.get("auto_confirmed"):
+            entry["pending"] = False
     return states, meta
 
 
@@ -261,7 +269,14 @@ def _parse_date(value: Any, today: str | None = None) -> str:
     return text
 
 
-def add_transaction(db: Database, cfg: Config, payload: dict, today: str | None = None) -> dict:
+def add_transaction(
+    db: Database,
+    cfg: Config,
+    payload: dict,
+    today: str | None = None,
+    source: str = "manual",
+    source_ref: str | None = None,
+) -> dict:
     """校验并写入一笔操作流水，返回新增流水的展示数据与操作后的持仓状态。
 
     today 仅用于内部补跑（如定投任务按指定执行日）校验“不晚于执行日”；
@@ -371,7 +386,7 @@ def add_transaction(db: Database, cfg: Config, payload: dict, today: str | None 
 
     txn_id = db.insert_txn(
         date=date, code=code, kind=kind, amount=amount, shares=shares, price=price,
-        fee_rate=fee_rate, note=note,
+        fee_rate=fee_rate, note=note, source=source, source_ref=source_ref,
     )
     try:
         all_txns = list_transactions(db, cfg, limit=None, today=day)
@@ -400,7 +415,8 @@ def list_transactions(db: Database, cfg: Config, limit: int | None = 30, today: 
     for rid, extra in auto_meta.items():
         entry = meta.setdefault(rid, {})
         entry.update(extra)
-        entry["pending"] = False
+        if extra.get("auto_confirmed"):
+            entry["pending"] = False
     resolved_by_id = {int(r["id"]): r for r in resolved}
     hmap = cfg.holding_map()
     plabels = cfg.platform_labels()
@@ -415,7 +431,7 @@ def list_transactions(db: Database, cfg: Config, limit: int | None = 30, today: 
         eff_row = resolved_by_id.get(rid, row)
         amount_val = round(float(row["amount"] or 0.0), 2)
         rate = round(float(_row_value(row, "fee_rate", 0.0) or 0.0), 6)
-        auto = rid in auto_meta
+        auto = bool(auto_meta.get(rid, {}).get("auto_confirmed"))
         out.append(
             {
                 "id": rid,
@@ -437,6 +453,8 @@ def list_transactions(db: Database, cfg: Config, limit: int | None = 30, today: 
                 "auto_confirmed": auto,
                 "confirm_nav": auto_meta.get(rid, {}).get("confirm_nav"),
                 "confirm_nav_date": auto_meta.get(rid, {}).get("confirm_nav_date"),
+                "source": _row_value(row, "source", "manual") or "manual",
+                "source_ref": _row_value(row, "source_ref", None),
                 "created_at": row["created_at"],
             }
         )
