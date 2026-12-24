@@ -40,6 +40,7 @@ ROLE_META: dict[str, dict[str, Any]] = {
         "max_weight": 0.12,
         "buy": "估值分位 <30% 加码、30%~70% 标准、≥70% 减半；有网格预算时只在估值 <80% 分位按档买入",
         "sell": "不按成本机械止盈；大类超配或单只/同基金合并超上限时再平衡减仓",
+        "exit": "指数编制/规模/跟踪误差显著恶化或连续 2 季跑输基准时换基",
     },
     "grid": {
         "label": "卫星网格",
@@ -47,6 +48,7 @@ ROLE_META: dict[str, dict[str, Any]] = {
         "max_weight": 0.05,
         "buy": "净值每跌破一档买入 20% / 30% / 50% 网格预算，只买当前触发档，不一次打光",
         "sell": "自买入档位反弹一格卖出该档对应份额；跌破锚点不重置锚点",
+        "exit": "指数编制/跟踪误差/规模或流动性显著恶化时换基；不加仓抄底破坏逻辑的主题",
     },
     "gold": {
         "label": "黄金对冲",
@@ -54,6 +56,7 @@ ROLE_META: dict[str, dict[str, Any]] = {
         "max_weight": 0.10,
         "buy": "黄金无 PE/PB，只按锚点网格买；仓位低于战略目标时执行",
         "sell": "反弹一格卖一格；明显高于目标比例时再平衡",
+        "exit": "基金跟踪误差/规模/流动性恶化时换基；黄金不适用 PE 退出",
     },
     "dca_limited": {
         "label": "限额定投",
@@ -61,6 +64,7 @@ ROLE_META: dict[str, dict[str, Any]] = {
         "max_weight": 0.15,
         "buy": "QDII 限购，按每日最大额度定投；估值分位不用于加减倍数",
         "sell": "不做网格卖出；仅在大类明显超配或需要再平衡时处理",
+        "exit": "跟踪误差/限额/费率长期明显劣于同类替代时换基；不以回撤退出",
     },
     "bond": {
         "label": "债券压舱石",
@@ -68,6 +72,7 @@ ROLE_META: dict[str, dict[str, Any]] = {
         "max_weight": 0.45,
         "buy": "不设网格、不因回撤加仓；低配时用新增资金补足",
         "sell": "超配或偏离目标时再平衡减仓，优先控制久期与信用风险",
+        "exit": "信用/久期策略漂移、连续 2 季落后同类或单只规模过小时换基",
     },
     "active": {
         "label": "主动观察",
@@ -75,6 +80,7 @@ ROLE_META: dict[str, dict[str, Any]] = {
         "max_weight": 0.04,
         "buy": "无指数估值可锚定，不自动补仓；确认逻辑未变且不超风险预算时才考虑",
         "sell": "连续 2 季跑输同类、经理/风格漂移、逻辑破坏或超风险上限时退出/减仓",
+        "exit": "连续 2 季跑输同类、经理变更/风格漂移、季度重仓逻辑破坏或规模长期低于 1 亿元时退出/合并",
     },
     "watch": {
         "label": "观察清理",
@@ -82,6 +88,7 @@ ROLE_META: dict[str, dict[str, Any]] = {
         "max_weight": 0.01,
         "buy": "不再新增资金",
         "sell": "三个月内补到 ≥1% 或合并/退出，避免账户碎片化",
+        "exit": "到期未补足、与现有持仓重复或规模过小时清理/合并",
     },
 }
 
@@ -366,6 +373,120 @@ def _valuation_info(cfg: Config, h: Holding, evas: dict) -> dict | None:
     }
 
 
+def _unit_series(db: Database, code: str, limit: int = 260) -> list[float]:
+    rows = db.nav_history(code, limit=limit)
+    return [float(r["unit"]) for r in rows if r["unit"] is not None and float(r["unit"]) > 0]
+
+
+def _ma_at(values: list[float], end: int, window: int) -> float | None:
+    if end + 1 < window:
+        return None
+    return sum(values[end - window + 1 : end + 1]) / window
+
+
+def _evaluate_trigger(
+    trig: dict,
+    idx: int,
+    units: list[float],
+    nav: float,
+    market_value: float,
+    remaining_budget: float,
+) -> dict:
+    """计算自定义触发条件状态。
+
+    采用“穿越/首次达标”语义：站上均线并连续站稳 N 日只在达标当天触发一次，
+    之后即使仍在上方也标记“已站稳（不追）”；静态价位只在穿越当天触发，
+    避免 dashboard 每天重复给出同一个买入/卖出建议。
+    """
+    side = str(trig.get("side") or "")
+    kind = str(trig.get("kind") or "")
+    days = int(trig.get("days") or 3)
+    ma_window = int(trig.get("ma") or 0) if kind == "ma_above" else None
+    threshold_nav = float(trig["nav"]) if kind in ("nav_above", "nav_below") else None
+    triggered = False
+    status = "数据不足"
+    threshold: float | None = threshold_nav
+    prev = units[-2] if len(units) >= 2 else None
+    if kind == "ma_above":
+        if len(units) >= int(ma_window or 0):
+            current_ma = _ma_at(units, len(units) - 1, int(ma_window))
+            threshold = current_ma
+            streak = 0
+            for end in range(len(units) - 1, -1, -1):
+                m = _ma_at(units, end, int(ma_window))
+                if m is None or units[end] < m:
+                    break
+                streak += 1
+            if streak == days:
+                triggered, status = True, "已触发"
+            elif streak > days:
+                status = "已站稳（不追）"
+            elif current_ma is not None and nav >= current_ma:
+                status = f"确认中 {streak}/{days} 日"
+            else:
+                status = f"等待站上MA{ma_window}"
+    elif kind == "nav_above":
+        assert threshold_nav is not None
+        if nav >= threshold_nav:
+            if prev is None or prev < threshold_nav:
+                triggered, status = True, "已触发"
+            else:
+                status = "已站上（不追）"
+        else:
+            status = "等待站上"
+    elif kind == "nav_below":
+        assert threshold_nav is not None
+        if nav <= threshold_nav:
+            if prev is None or prev > threshold_nav:
+                triggered, status = True, "已触发"
+            else:
+                status = "已在区间（不重复）"
+        else:
+            status = "等待跌破" if side == "sell" else "等待回落"
+    label = str(trig.get("label") or kind)
+    ratio = float(trig["ratio"]) if trig.get("ratio") is not None else None
+    if side == "buy":
+        raw_amount = float(trig.get("amount_yuan") or 0.0)
+        amount = min(raw_amount, max(0.0, remaining_budget))
+        budget_limited = raw_amount > remaining_budget + 1e-9
+        budget_blocked = remaining_budget <= 1e-9
+    else:
+        raw_amount = float(trig.get("amount_yuan") or 0.0) if trig.get("amount_yuan") is not None else round(market_value * float(ratio or 0.0), 2)
+        amount = min(raw_amount, max(0.0, market_value))
+        budget_limited = False
+        budget_blocked = False
+    distance = None
+    if threshold is not None and nav > 0:
+        distance = round(threshold / nav - 1.0, 6)
+    return {
+        "idx": idx,
+        "side": side,
+        "kind": kind,
+        "label": label,
+        "ma": ma_window,
+        "days": days if kind == "ma_above" else None,
+        "nav": round(threshold_nav, 4) if threshold_nav is not None else None,
+        "threshold_nav": round(threshold, 4) if threshold is not None else None,
+        "current_nav": round(nav, 4),
+        "distance_pct": distance,
+        "triggered": triggered,
+        "status": status,
+        "ratio": round(ratio, 4) if ratio is not None else None,
+        "amount_yuan": round(amount, 2),
+        "raw_amount_yuan": round(raw_amount, 2),
+        "budget_limited": budget_limited,
+        "budget_blocked": budget_blocked,
+    }
+
+
+def _evaluate_triggers(spec: dict, db: Database, code: str, nav: float | None, market_value: float, remaining_budget: float) -> list[dict]:
+    raw = spec.get("triggers")
+    if not raw or nav is None:
+        return []
+    units = _unit_series(db, code)
+    return [_evaluate_trigger(t, i, units, nav, market_value, remaining_budget) for i, t in enumerate(raw)]
+
+
 def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = None) -> list[dict]:
     """返回逐只基金的策略建议（纯读取，不写库；锚点状态由 rules.rule_grid 持久化）。"""
     evas = db.latest_eva_map()
@@ -434,6 +555,28 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
         levels_out: list[dict] = []
         dca_info = None
         grid_budget = float(spec.get("grid_budget") or 0.0) if role in ("core_value", "grid", "gold") else 0.0
+        custom_strategy = str(spec.get("strategy") or "").strip()
+        profile = str(spec.get("profile") or "").strip()
+        thesis = str(spec.get("thesis") or "").strip()
+        indicators = [str(x).strip() for x in (spec.get("indicators") or []) if str(x).strip()]
+        buy_rule = str(spec.get("buy_rule") or meta["buy"]).strip()
+        sell_rule = str(spec.get("sell_rule") or meta["sell"]).strip()
+        exit_rule = str(spec.get("exit_rule") or meta.get("exit") or "").strip()
+        if spec.get("budget_yuan") is not None:
+            strategy_budget = round(float(spec["budget_yuan"]), 2)
+            budget_used = round(float(p.cost or 0.0), 2)
+            budget_basis = "cost"
+        else:
+            strategy_budget = round(max_weight * total, 2)
+            budget_used = round(float(mk), 2)
+            budget_basis = "market_value"
+        budget_remaining = round(max(0.0, strategy_budget - budget_used), 2)
+        triggers_out = _evaluate_triggers(spec, db, h.code, nav, float(mk), budget_remaining)
+        hit_sell = next((t for t in triggers_out if t["side"] == "sell" and t["triggered"] and t["amount_yuan"] > 0), None)
+        hit_buy = next((t for t in triggers_out if t["side"] == "buy" and t["triggered"] and t["amount_yuan"] > 0 and not t["budget_blocked"]), None)
+        over_cap = group_weight > max_weight + 1e-9 and total > 0 and (role == "active" or spec.get("max_weight") is not None)
+        over_cap_amount = round(max(0.0, (group_weight - max_weight) * total), 2)
+        custom_plan = bool(triggers_out or custom_strategy or spec.get("buy_rule") or spec.get("sell_rule") or spec.get("exit_rule"))
 
         if role == "dca_limited":
             active = dca_active.get(h.code)
@@ -459,25 +602,51 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
                 reason = "债券压舱石：不设网格、不因回撤加仓；偏离目标超过再平衡带时调整，优先控制久期与信用风险。"
             detail = "无 PE/PB，无网格。"
         elif role == "watch":
-            action_kind, action = "review", "清理/合并"
-            amount = round(float(mk), 2)
-            reason = f"当前仅 {weight:.2%}（约 {mk:,.2f} 元），属于迷你仓；三个月内补到 ≥1% 或合并/退出。"
-            detail = "迷你仓不新增资金。"
+            if hit_buy is not None:
+                action_kind, action, amount = "buy", f"策略买入：{hit_buy['label']}", float(hit_buy["amount_yuan"])
+                reason = (
+                    f"观察仓触发「{hit_buy['label']}」；按策略补至上限，买入 {amount:,.2f} 元（占总资产 {amount / total:.2%}）。"
+                    "若不触发则按观察仓规则清理/合并。"
+                )
+            elif hit_sell is not None:
+                action_kind, action, amount = "sell", f"策略卖出：{hit_sell['label']}", float(hit_sell["amount_yuan"])
+                reason = f"观察仓触发「{hit_sell['label']}」；卖出 {amount:,.2f} 元（占总资产 {amount / total:.2%}）。"
+            else:
+                action_kind, action = "review", "清理/合并"
+                amount = round(float(mk), 2)
+                reason = f"当前仅 {weight:.2%}（约 {mk:,.2f} 元），属于迷你仓；三个月内补到 ≥1% 或合并/退出。"
+            detail = custom_strategy or "迷你仓不新增资金。"
         elif role == "active":
-            if group_weight > max_weight + 1e-9 and total > 0:
-                action_kind, action = "sell", "超风险上限减仓"
-                amount = round((group_weight - max_weight) * total, 2)
-                reason = f"同基金合并占比 {group_weight:.1%} 超过风险上限 {max_weight:.0%}（单只风险预算 {risk_budget:.1%} ÷ 年化波动 {vol:.0%}）。" if vol else f"同基金合并占比 {group_weight:.1%} 超过上限 {max_weight:.0%}。"
+            if over_cap:
+                action_kind, action = "sell", "超上限减仓"
+                amount = over_cap_amount
+                reason = f"同基金合并占比 {group_weight:.1%} 超过策略上限 {max_weight:.0%}；按上限减约 {amount:,.2f} 元（占总资产 {amount / total:.2%}），不是清仓。"
+            elif hit_sell is not None:
+                action_kind, action, amount = "sell", f"策略卖出：{hit_sell['label']}", float(hit_sell["amount_yuan"])
+                reason = f"触发「{hit_sell['label']}」（参考位 {hit_sell['threshold_nav']}）；卖出约 {amount:,.2f} 元（占总资产 {amount / total:.2%}）。"
+            elif hit_buy is not None:
+                action_kind, action, amount = "buy", f"策略买入：{hit_buy['label']}", float(hit_buy["amount_yuan"])
+                reason = (
+                    f"触发「{hit_buy['label']}」（参考位 {hit_buy['threshold_nav']}）；买入 {amount:,.2f} 元"
+                    f"（占总资产 {amount / total:.2%}，剩余预算 {budget_remaining:,.2f} 元）。"
+                )
             elif dd_250 is not None and dd_250 <= -0.25:
                 action_kind, action = "review", "复核逻辑"
-                reason = f"距近 250 日高点 {dd_250:+.1%}：主动基金不做网格、不自动补仓；先复核经理/风格/重仓逻辑是否破坏，再决定去留。"
+                reason = f"距近 250 日高点 {dd_250:+.1%}：主动基金不做网格、不自动补仓；未触发自定义买卖条件，先复核经理/风格/重仓逻辑，再决定去留。"
+            elif custom_plan:
+                action_kind, action = "hold", "等待策略触发"
+                reason = f"未触发自定义买卖条件；策略预算 {strategy_budget:,.0f} 元，已占用 {budget_used:,.0f} 元，剩余可投 {budget_remaining:,.0f} 元。"
             else:
                 action_kind, action = "hold", "季度复核"
                 reason = "主动基金无指数估值可锚定，不网格、不盲目抄底；季度检查相对同类、经理变更与风格漂移，连续 2 季跑输或逻辑破坏→退出。"
-            detail = f"风险上限 {max_weight:.0%}；不按 PE/PB 套估值。"
+            detail = f"风险上限 {max_weight:.0%}；不按 PE/PB 套估值；剩余预算 {budget_remaining:,.0f} 元。"
         else:
-            # core_value / grid / gold：有预算走慢网格；无预算时核心仍按估值倍数提示
-            if grid_budget > 0 and nav is not None:
+            # core_value / grid / gold：有预算走慢网格；无预算时评估自定义触发或保留估值定投
+            if over_cap and role in ("core_value", "grid", "gold"):
+                action_kind, action = "sell", "超上限减仓"
+                amount = over_cap_amount
+                reason = f"同基金合并占比 {group_weight:.1%} 超过策略上限 {max_weight:.0%}；按上限减约 {amount:,.2f} 元（占总资产 {amount / total:.2%}），不是清仓。"
+            elif grid_budget > 0 and nav is not None:
                 state = load_grid_state(db, cfg, h, anchor_ref)
                 a = state.get("anchor")
                 step = float(state.get("step") or grid_step(cfg, h, db))
@@ -505,9 +674,6 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
                         action_kind, action = "sell", f"反弹卖第{sell_hint['level']}档"
                         amount = float(sell_hint["amount_yuan"])
                         reason = f"净值 {nav:.4f} 已回到第{sell_hint['level']}档卖出线 {sell_hint['trigger_nav']:.4f}；反弹一格卖出对应档位（约 {amount:,.2f} 元），不按成本价止盈。"
-                    elif cat_over:
-                        action_kind, action = "pause", "暂停买入（大类超配）"
-                        reason = f"{p.label}占比 {cat.get('weight', weight):.1%} 高于目标 {target:.0%}（偏离 {dev:+.1%}）；网格买入暂停，已有档位仍按反弹规则卖出。"
                     elif valuation_block:
                         action_kind, action = "pause", "估值偏高暂停网格"
                         reason = f"估值综合分 {score:.0%} ≥ 80%，慢网格暂停买入；估值定投倍数同步降档。"
@@ -521,7 +687,7 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
                         reason = f"净值 {nav:.4f} 仍处在第{zone}档区间；该档已触发且尚未到卖出线，同一档不重复买入。"
                     elif zone > 0:
                         action_kind, action = "hold", f"第{zone}档已触发，不重复买入"
-                        reason = f"净值 {nav:.4f} 处于第{zone}档，但该档此前已触发或当时受超配/估值限制未执行；不重复提示同一档买入。"
+                        reason = f"净值 {nav:.4f} 处于第{zone}档，但该档此前已触发或当时受估值限制未执行；不重复提示同一档买入。"
                     elif val and val["mult"] not in (None, 1.0) and role == "core_value":
                         action_kind, action = "dca", f"估值定投 {val['mult']:g}x"
                         reason = f"估值综合分 {val['composite']:.0%}，按估值定投倍数 {val['mult']:g}x 执行；网格等待回落至第1档 {levels[0]['nav']:.4f}。"
@@ -529,9 +695,16 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
                         action_kind, action = "hold", "等待回落"
                         gap = levels[0]["nav"] / nav - 1.0 if nav > 0 else 0.0
                         reason = f"距第1档 {levels[0]['nav']:.4f} 还需回撤 {abs(gap):.1%}；下次锚点复核 {anchor['next_review'] or '—'}。"
-                    detail = f"锚点 P0={anchor['p0']:.4f}（{anchor['date']}）· 步长 {step:.1%} · 预算 {grid_budget:,.0f} 元；下跌不重设锚点，满 180 天且回到锚点上方、估值<70%才上移。"
+                    # 自定义价位/均线触发：不覆盖已有的网格卖出，但可覆盖持有/估值定投/暂停
+                    if action_kind != "sell" and hit_sell is not None:
+                        action_kind, action, amount = "sell", f"策略卖出：{hit_sell['label']}", float(hit_sell["amount_yuan"])
+                        reason = f"触发「{hit_sell['label']}」（参考位 {hit_sell['threshold_nav']}）；卖出约 {amount:,.2f} 元（占总资产 {amount / total:.2%}）。"
+                    elif action_kind in ("hold", "dca", "pause") and hit_buy is not None:
+                        action_kind, action, amount = "buy", f"策略买入：{hit_buy['label']}", float(hit_buy["amount_yuan"])
+                        reason = f"触发「{hit_buy['label']}」（参考位 {hit_buy['threshold_nav']}）；买入 {amount:,.2f} 元（占总资产 {amount / total:.2%}）。"
+                    detail = f"锚点 P0={anchor['p0']:.4f}（{anchor['date']}）· 步长 {step:.1%} · 网格预算 {grid_budget:,.0f} 元；下跌不重设锚点，满 180 天且回到锚点上方、估值<70%才上移。"
             else:
-                # 无网格预算：核心基金仍给估值定投倍数；卫星/黄金暂停
+                # 无网格预算：核心基金仍给估值定投倍数；有自定义触发则按触发，否则状态说明
                 if role == "core_value" and val and val.get("composite") is not None:
                     mult = val.get("mult") or 1.0
                     if mult != 1.0:
@@ -540,10 +713,22 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
                         action_kind, action = "hold", "标准估值定投"
                     reason = f"估值综合分 {val['composite']:.0%}（PE {val['pe_pct']:.0%} / PB {val['pb_pct']:.0%}），当前倍数 {mult:g}x；网格预算为 0，仅保留估值定投/止盈/再平衡。" if val.get("pe_pct") is not None and val.get("pb_pct") is not None else f"估值综合分 {val['composite']:.0%}，当前倍数 {mult:g}x；网格预算为 0。"
                     detail = "核心仓位：估值分位决定定投倍数，不追涨。"
+                elif hit_buy is not None:
+                    action_kind, action, amount = "buy", f"策略买入：{hit_buy['label']}", float(hit_buy["amount_yuan"])
+                    reason = f"触发「{hit_buy['label']}」（参考位 {hit_buy['threshold_nav']}）；买入 {amount:,.2f} 元（占总资产 {amount / total:.2%}，剩余预算 {budget_remaining:,.2f} 元）。"
+                    detail = custom_strategy or "按逐只策略触发。"
+                elif hit_sell is not None:
+                    action_kind, action, amount = "sell", f"策略卖出：{hit_sell['label']}", float(hit_sell["amount_yuan"])
+                    reason = f"触发「{hit_sell['label']}」（参考位 {hit_sell['threshold_nav']}）；卖出约 {amount:,.2f} 元（占总资产 {amount / total:.2%}）。"
+                    detail = custom_strategy or "按逐只策略触发。"
+                elif custom_plan:
+                    action_kind, action = "hold", "等待策略触发"
+                    reason = f"当前未触发自定义买卖条件；策略预算 {strategy_budget:,.0f} 元，已占用 {budget_used:,.0f} 元，剩余可投 {budget_remaining:,.0f} 元。"
+                    detail = custom_strategy or "按逐只策略触发。"
                 else:
                     action_kind, action = "pause", "网格暂停"
                     why = "网格预算为 0（策略配置暂停）" if grid_budget <= 0 else "暂无可用净值"
-                    reason = f"{why}；{'大类超配，仅保留止盈/再平衡' if cat_over else '不新增网格资金，等待策略复核'}。"
+                    reason = f"{why}；不新增网格资金，等待策略复核。"
                     detail = "网格档位未启用。"
 
         if role == "core_value" and val is not None:
@@ -561,15 +746,24 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
                 "platform_label": p.platform_label,
                 "role": role,
                 "role_label": meta["label"],
-                "strategy_name": meta["strategy"],
+                "strategy_name": custom_strategy or meta["strategy"],
                 "action": action,
                 "action_kind": action_kind,
                 "amount_yuan": round(amount, 2),
                 "amount_pct": (round(amount / total, 6) if total > 0 and amount > 0 else None),
                 "reason": reason,
                 "detail": detail,
-                "buy_rule": meta["buy"],
-                "sell_rule": meta["sell"],
+                "buy_rule": buy_rule,
+                "sell_rule": sell_rule,
+                "exit_rule": exit_rule,
+                "profile": profile,
+                "thesis": thesis,
+                "indicators": indicators,
+                "triggers": triggers_out,
+                "strategy_budget_yuan": strategy_budget,
+                "budget_used_yuan": budget_used,
+                "budget_remaining_yuan": budget_remaining,
+                "budget_basis": budget_basis,
                 "weight": round(weight, 6),
                 "group_weight": round(group_weight, 6),
                 "max_weight": max_weight,

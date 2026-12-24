@@ -299,7 +299,15 @@ body:not(.live) .ledger-card, body:not(.live) .dca-plan-card { display: none; }
 .strat-levels { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
 .grid-lv { font-size: 11px; font-family: var(--num); padding: 2px 7px; border-radius: 6px; background: var(--card); border: 1px solid var(--line); color: var(--ink-2); white-space: nowrap; }
 .grid-lv.hit { border-color: color-mix(in srgb, var(--accent) 50%, transparent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.grid-lv.sell { color: var(--up); border-color: color-mix(in srgb, var(--up) 35%, transparent); }
+.grid-lv.sell.hit { background: var(--up-soft); border-color: color-mix(in srgb, var(--up) 50%, transparent); }
 .grid-lv small { font-family: var(--font); font-size: 10px; color: var(--ink-3); margin-left: 3px; }
+.strat-budget { font-family: var(--num); color: var(--ink-2); }
+.strat-details { margin-top: 6px; font-size: 11.5px; color: var(--ink-2); line-height: 1.65; }
+.strat-details summary { cursor: pointer; color: var(--ink-3); font-size: 11px; user-select: none; }
+.strat-details summary:hover { color: var(--accent); }
+.strat-details > div { margin-top: 4px; }
+.strat-details b { color: var(--ink); font-weight: 600; }
 .anchor-line { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 11px; color: var(--ink-3); margin-top: 5px; }
 .anchor-line .mini-btn { appearance: none; cursor: pointer; border: 1px solid var(--line-strong); background: var(--card); color: var(--ink-2); border-radius: 6px; padding: 1px 7px; font-size: 10.5px; }
 .anchor-line .mini-btn:hover { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
@@ -1647,10 +1655,32 @@ window.__BOOT__ = __BOOT_DATA__;
       const amt = s.amount_yuan > 0
         ? `<div class="strat-amt">${fmtMoney(s.amount_yuan)} 元${s.amount_pct != null ? `<small>占总资产 ${fmtPct(s.amount_pct)}</small>` : ''}</div>`
         : '<div class="strat-amt muted">—</div>';
+      const budgetHtml = s.strategy_budget_yuan != null
+        ? ` · <span class="strat-budget">预算 ${fmtMoney(s.strategy_budget_yuan)} 元 / 剩余 ${fmtMoney(s.budget_remaining_yuan || 0)} 元</span>`
+        : '';
       const levels = (s.levels || []).length
         ? `<div class="strat-levels">${s.levels.map((l) =>
             `<span class="grid-lv ${l.status === '已进入' ? 'hit' : ''}">第${l.level}档 ${Number(l.nav).toFixed(4)} · ${fmtMoney(l.amount_yuan)}元${l.amount_pct != null ? `<small>${fmtPct(l.amount_pct)}</small>` : ''}${l.status === '已进入' ? ' ●' : ''}</span>`
           ).join('')}</div>`
+        : '';
+      const triggerHtml = (s.triggers || []).length
+        ? `<div class="strat-levels">${s.triggers.map((t) => {
+            const ref = t.threshold_nav != null ? ` · ${Number(t.threshold_nav).toFixed(4)}` : '';
+            const amtTxt = t.amount_yuan > 0 ? ` · ${fmtMoney(t.amount_yuan)}元` : '';
+            const extra = (t.budget_limited ? ' · 受剩余预算限制' : '') + (t.budget_blocked ? ' · 预算已满' : '');
+            return `<span class="grid-lv ${t.side === 'sell' ? 'sell' : ''} ${t.triggered ? 'hit' : ''}">${t.side === 'buy' ? '买' : '卖'} ${esc(t.label || '')}${ref}${amtTxt}<small>${esc(t.status || '')}${extra}</small></span>`;
+          }).join('')}</div>`
+        : '';
+      const ruleRows = [
+        ['基金画像', s.profile],
+        ['持仓/行业逻辑', s.thesis],
+        ['观察指标', (s.indicators || []).join('；')],
+        ['买入/加仓', s.buy_rule],
+        ['止盈/减仓', s.sell_rule],
+        ['退出规则', s.exit_rule],
+      ].filter(([, v]) => v && String(v).trim());
+      const detailHtml = ruleRows.length
+        ? `<details class="strat-details"><summary>查看完整规则与观察指标</summary>${ruleRows.map(([k, v]) => `<div><b>${esc(k)}：</b>${esc(String(v))}</div>`).join('')}</details>`
         : '';
       let anchorHtml = '';
       if (s.anchor) {
@@ -1661,15 +1691,17 @@ window.__BOOT__ = __BOOT_DATA__;
       }
       return `<div class="strat-row kind-${esc(s.action_kind)}">
         <div class="strat-top">
-          <div class="strat-fund"><b>${esc(s.name)}</b><span>${esc(s.code)} · ${esc(s.category_label)} · 仓位 ${fmtPct(s.weight)} / 上限 ${fmtPct(s.max_weight)}</span></div>
+          <div class="strat-fund"><b>${esc(s.name)}</b><span>${esc(s.code)} · ${esc(s.category_label)} · 仓位 ${fmtPct(s.weight)} / 上限 ${fmtPct(s.max_weight)}${budgetHtml}</span></div>
           <span class="role-chip role-${esc(s.role)}">${esc(s.role_label)}</span>
           <span class="strat-action ${esc(s.action_kind)}">${esc(s.action)}</span>
           ${amt}
         </div>
         <div class="strat-meta">${esc(s.strategy_name)}</div>
         <div class="strat-reason">${esc(s.reason || '')}</div>
+        ${triggerHtml}
         ${levels}
         ${anchorHtml}
+        ${detailHtml}
       </div>`;
     }).join('');
   }

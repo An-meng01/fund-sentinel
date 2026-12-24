@@ -939,6 +939,76 @@ class TestStrategy(unittest.TestCase):
         self.assertEqual(out["LIMIT"]["levels"], [])
         self.assertEqual(out["LIMIT"]["grid_budget"], 0.0)
 
+    def test_custom_nav_trigger_budget_and_category_overweight_do_not_freeze(self):
+        from backend.calc import portfolio_snapshot
+        from backend.strategy import build_strategies
+
+        # 即使所在大类超配，单只基金的自定义触发仍应正常给出建议
+        self.cfg.funds["category_targets"]["a_satellite"] = 0.05
+        spec = self.cfg.strategy["funds"]["ACT"]
+        spec.update({
+            "strategy": "active", "profile": "测试主动基金", "thesis": "测试逻辑",
+            "indicators": ["看 MA60"], "budget_yuan": 300,
+            "triggers": [{"side": "buy", "kind": "nav_above", "nav": 1.05, "amount_yuan": 100, "label": "站上1.05"}],
+            "sell_rule": "不用网格", "exit_rule": "逻辑破坏退出",
+        })
+        self.db.upsert_nav([
+            ("ACT", "2026-12-22", 1.0, 1.0, 0.0),
+            ("ACT", "2026-12-23", 1.0, 1.0, 0.0),
+            ("ACT", "2026-12-24", 1.08, 1.08, 0.08),
+        ])
+        snap = portfolio_snapshot(self.db, self.cfg)
+        out = {s["code"]: s for s in build_strategies(self.db, self.cfg, snap, today=snap["date"])}
+        act = out["ACT"]
+        self.assertEqual(act["action_kind"], "buy")
+        self.assertAlmostEqual(act["amount_yuan"], 100.0)
+        self.assertEqual(act["profile"], "测试主动基金")
+        self.assertEqual(act["thesis"], "测试逻辑")
+        self.assertEqual(act["exit_rule"], "逻辑破坏退出")
+        self.assertAlmostEqual(act["strategy_budget_yuan"], 300.0)
+        self.assertAlmostEqual(act["budget_used_yuan"], 100.0)
+        self.assertAlmostEqual(act["budget_remaining_yuan"], 200.0)
+        self.assertTrue(act["triggers"][0]["triggered"])
+        # 次日继续在上方，不应重复发出穿越信号
+        self.db.upsert_nav([("ACT", "2026-12-25", 1.09, 1.09, 0.01)])
+        snap2 = portfolio_snapshot(self.db, self.cfg)
+        out2 = {s["code"]: s for s in build_strategies(self.db, self.cfg, snap2, today=snap2["date"])}
+        self.assertFalse(out2["ACT"]["triggers"][0]["triggered"])
+        self.assertIn("已站上", out2["ACT"]["triggers"][0]["status"])
+
+    def test_grid_not_blocked_by_category_overweight(self):
+        from backend.calc import portfolio_snapshot
+        from backend.strategy import build_strategies
+
+        self.cfg.funds["category_targets"]["a_satellite"] = 0.05
+        self.db.upsert_nav([("GRID", "2026-12-24", 0.89, 0.89, -0.11)])
+        snap = portfolio_snapshot(self.db, self.cfg)
+        out = {s["code"]: s for s in build_strategies(self.db, self.cfg, snap, today=snap["date"])}
+        self.assertEqual(out["GRID"]["action_kind"], "buy")
+        self.assertIn("第1档", out["GRID"]["action"])
+        run_rules(self.db, self.cfg, "2026-12-24")
+        sig = [s for s in self.db.signals(date="2026-12-24") if s["fund_code"] == "GRID" and s["rule_id"] == "grid"]
+        self.assertTrue(sig, "大类超配不应阻断网格规则")
+
+    def test_config_validation_rejects_bad_custom_trigger(self):
+        import yaml
+
+        from backend.config import ConfigError
+
+        path = self.tmp / "config" / "strategy.yaml"
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        doc["funds"]["GRID"]["triggers"] = [{"side": "buy", "kind": "nav_below", "amount_yuan": 100}]
+        path.write_text(yaml.safe_dump(doc, allow_unicode=True), encoding="utf-8")
+        with self.assertRaises(ConfigError):
+            load_config(self.tmp)
+        doc["funds"]["GRID"]["triggers"] = [{"side": "sell", "kind": "nav_above", "nav": 1.2}]
+        path.write_text(yaml.safe_dump(doc, allow_unicode=True), encoding="utf-8")
+        with self.assertRaises(ConfigError):
+            load_config(self.tmp)
+        doc["funds"]["GRID"]["triggers"] = [{"side": "buy", "kind": "ma_above", "ma": 20, "amount_yuan": 100, "days": 5}]
+        path.write_text(yaml.safe_dump(doc, allow_unicode=True), encoding="utf-8")
+        self.assertEqual(load_config(self.tmp).strategy["funds"]["GRID"]["triggers"][0]["ma"], 20)
+
     def test_manual_anchor_reset_has_same_protection(self):
         from backend.calc import portfolio_snapshot
         from backend.strategy import StrategyError, reset_grid_anchor, build_strategies

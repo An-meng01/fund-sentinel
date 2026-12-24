@@ -12,17 +12,55 @@ limited_dca_codes: []           # 限购基金代码：只定投、不设网格�
 #   gold         黄金：战略配置 + 慢网格（不看 PE）
 #   dca_limited  限额定投：只做每日定投，不做网格
 #   bond         债券压舱石：持有 + 再平衡
-#   active       主动基金：季度复核，不网格、不抄底
+#   active       主动基金：季度复核 + 条件式加减仓，不网格、不抄底
 #   watch        迷你仓观察：限期补足或清理
 #
-# grid_budget: 网格总预算（元）。不写或 0 = 网格暂停/不启用。
+# grid_budget: 网格总预算（元）。不写或 0 = 不启用网格（可改用 triggers 条件式加减仓）。
 # grid_step:   步长（小数）。不写则按 0.5×近250日年化波动率，并限制在 8%~15%。
-# max_weight:  可选覆盖单只/同基金合并上限（小数）；不写则用角色默认与风险预算计算。
+# max_weight:  可选单只（同基金合并）市值上限（小数）；不写则用角色默认与风险预算计算。
+# budget_yuan: 可选逐只总预算（元，按持仓成本占用）；写后以“预算剩余”约束买入金额。
+# buy_rule / sell_rule / exit_rule: 策略卡中展示的规则说明（文本）。
+# indicators:  观察指标列表（文本）。
+#
+# triggers: 逐只自定义触发条件（可选，优先于通用状态给出具体买卖提示）
+#   side: buy | sell
+#   kind: nav_below（净值回落到阈值）| nav_above（净值站上阈值）
+#         | ma_above（连续 N 日站上均线，仅达标当天触发一次）
+#   nav / ma / days / amount_yuan / ratio / label
+#   买入必须写 amount_yuan；卖出写 amount_yuan 或 ratio 二选一。
 funds:
   "000001": { role: core_value, grid_budget: 1000 }
-  "000002": { role: grid, grid_budget: 500, grid_step: 0.10 }
+  "000002":
+    role: grid
+    grid_budget: 500
+    grid_step: 0.10
+    strategy: "slow_grid"
+    max_weight: 0.03
+    profile: "A 股卫星指数，高波动，适合慢网格 + 右侧确认"
+    thesis: "长期有产业逻辑，但短期波动大，网格只在中低位运行"
+    indicators: ["MA20/MA60/MA200", "回撤", "行业景气"]
+    buy_rule: "回踩支撑或站上 MA60 站稳 3 日分批买"
+    sell_rule: "反弹至压力位减 1/3，不一次清仓"
+    exit_rule: "跌破趋势且逻辑破坏时退出"
+    budget_yuan: 500
+    triggers:
+      - { side: buy, kind: nav_below, nav: 0.90, amount_yuan: 100, label: "回踩 0.90 买入" }
+      - { side: buy, kind: ma_above, ma: 60, days: 3, amount_yuan: 100, label: "站上 MA60 站稳 3 日" }
+      - { side: sell, kind: nav_above, nav: 1.20, ratio: 0.33, label: "1.20 附近减 1/3" }
   "000003": { role: gold, grid_budget: 1000, grid_step: 0.12 }
   "000004": { role: dca_limited }
   "000005": { role: bond }
-  "000006": { role: active }
-  "000007": { role: watch }
+  "000006":
+    role: active
+    max_weight: 0.04
+    strategy: "active_review"
+    profile: "主动基金，不网格，不机械抄底"
+    thesis: "看经理、持仓与回撤，不做趋势追涨"
+    indicators: ["经理", "规模", "前十大持仓", "回撤", "MA60"]
+    buy_rule: "季报后逻辑未破坏且站上 MA60 再分档加仓"
+    sell_rule: "超仓位上限或反弹至压力位减仓"
+    exit_rule: "经理变更 / 风格漂移 / 逻辑破坏退出"
+    budget_yuan: 1000
+    triggers:
+      - { side: buy, kind: ma_above, ma: 60, days: 5, amount_yuan: 100, label: "站上 MA60 站稳 5 日" }
+  "000007": { role: watch, max_weight: 0.01 }

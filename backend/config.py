@@ -23,7 +23,13 @@ _ALLOWED_RULE_FIELDS = {
     "exclude_codes", "reset_below", "min_market_value", "min_amount", "priority", "max_weight",
     "exclude_categories", "band",
 }
-_ALLOWED_STRATEGY_FIELDS = {"role", "grid_budget", "grid_step", "max_weight"}
+_ALLOWED_STRATEGY_FIELDS = {
+    "role", "grid_budget", "grid_step", "max_weight",
+    "strategy", "profile", "thesis", "indicators",
+    "buy_rule", "sell_rule", "exit_rule", "budget_yuan", "triggers",
+}
+_ALLOWED_TRIGGER_FIELDS = {"side", "kind", "ma", "days", "nav", "amount_yuan", "ratio", "label"}
+_ALLOWED_MA = {5, 10, 20, 30, 60, 120, 200, 250}
 _ROLE_NAMES = {"core_value", "grid", "gold", "dca_limited", "bond", "active", "watch"}
 _RULE_IDS = {"valuation_dca", "grid", "active_review", "take_profit", "rebalance", "position_cap"}
 
@@ -297,6 +303,56 @@ def _validate_strategy(strategy: dict) -> None:
             raise ConfigError(f"{where}.grid_step 必须在 (0, 0.5] 内")
         if "max_weight" in spec and (not _is_num(spec["max_weight"]) or not (0 < float(spec["max_weight"]) <= 1)):
             raise ConfigError(f"{where}.max_weight 必须在 (0, 1] 内")
+        for key in ("strategy", "profile", "thesis", "buy_rule", "sell_rule", "exit_rule"):
+            if key in spec and not isinstance(spec[key], str):
+                raise ConfigError(f"{where}.{key} 必须是字符串")
+        if "indicators" in spec:
+            if not isinstance(spec["indicators"], list) or not all(isinstance(x, str) and x.strip() for x in spec["indicators"]):
+                raise ConfigError(f"{where}.indicators 必须是非空字符串列表")
+        if "budget_yuan" in spec and (not _is_num(spec["budget_yuan"]) or float(spec["budget_yuan"]) < 0):
+            raise ConfigError(f"{where}.budget_yuan 必须 ≥0")
+        if "triggers" in spec:
+            triggers = spec["triggers"]
+            if not isinstance(triggers, list):
+                raise ConfigError(f"{where}.triggers 必须是列表")
+            for j, trig in enumerate(triggers):
+                twhere = f"{where}.triggers[{j}]"
+                if not isinstance(trig, dict):
+                    raise ConfigError(f"{twhere} 必须是映射")
+                unknown_t = set(trig.keys()) - _ALLOWED_TRIGGER_FIELDS
+                if unknown_t:
+                    raise ConfigError(f"{twhere} 含未知字段：{', '.join(sorted(unknown_t))}")
+                side = trig.get("side")
+                kind = trig.get("kind")
+                if side not in ("buy", "sell"):
+                    raise ConfigError(f"{twhere}.side 必须是 buy 或 sell")
+                if kind not in ("ma_above", "nav_above", "nav_below"):
+                    raise ConfigError(f"{twhere}.kind 必须是 ma_above / nav_above / nav_below")
+                if kind == "ma_above":
+                    if not isinstance(trig.get("ma"), int) or isinstance(trig.get("ma"), bool) or trig["ma"] not in _ALLOWED_MA:
+                        raise ConfigError(f"{twhere}.ma 必须是 {sorted(_ALLOWED_MA)} 之一")
+                    days = trig.get("days", 3)
+                    if not isinstance(days, int) or isinstance(days, bool) or not (1 <= days <= 60):
+                        raise ConfigError(f"{twhere}.days 必须是 1~60 的整数")
+                else:
+                    if not _is_num(trig.get("nav")) or float(trig["nav"]) <= 0:
+                        raise ConfigError(f"{twhere}.nav 必须是 >0 的数字")
+                    if "days" in trig and (not isinstance(trig["days"], int) or isinstance(trig["days"], bool) or trig["days"] < 1):
+                        raise ConfigError(f"{twhere}.days 必须是正整数")
+                if side == "buy":
+                    if not _is_num(trig.get("amount_yuan")) or float(trig["amount_yuan"]) <= 0:
+                        raise ConfigError(f"{twhere}.amount_yuan 必须是 >0 的数字")
+                else:
+                    has_amt = "amount_yuan" in trig
+                    has_ratio = "ratio" in trig
+                    if has_amt == has_ratio:
+                        raise ConfigError(f"{twhere} 卖出触发必须且只能配置 amount_yuan 或 ratio 之一")
+                    if has_amt and (not _is_num(trig["amount_yuan"]) or float(trig["amount_yuan"]) <= 0):
+                        raise ConfigError(f"{twhere}.amount_yuan 必须是 >0 的数字")
+                    if has_ratio and (not _is_num(trig["ratio"]) or not (0 < float(trig["ratio"]) <= 1)):
+                        raise ConfigError(f"{twhere}.ratio 必须在 (0, 1] 内")
+                if "label" in trig and not isinstance(trig["label"], str):
+                    raise ConfigError(f"{twhere}.label 必须是字符串")
 
 
 def load_config(root: Path | str | None = None, settings_path: str | Path | None = None) -> Config:

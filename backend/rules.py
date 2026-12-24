@@ -137,15 +137,14 @@ def rule_grid(db: Database, cfg: Config, rule: dict, today: str, snap: dict, out
         zone = strategy.zone_for(nav, anchor, step)
         open_levels = {int(x) for x in (state.get("open_levels") or []) if 1 <= int(x) <= len(levels)}
         last_zone = max(0, min(zone, int(state.get("last_zone") or 0)))
-        cat = snap["by_category"].get(h.category, {})
-        target, dev = cat.get("target"), cat.get("deviation")
-        cat_over = target is not None and dev is not None and dev > rebalance_band(target)
         score = valuation_score(eva)
         valuation_block = role == "core_value" and score is not None and score >= 0.80
         cap_block = bool(
             cap_max is not None and h.category not in cap_excl
             and family_weight.get(strategy.family_key(h.name), 0.0) > cap_max + 1e-9
         )
+        # 组合大类超配只作提示，不再冻结单只基金的网格买入；
+        # 网格买入只受估值、仓位上限与止盈冲突约束。
         # 同一只基金当天若同时达到止盈阶梯，优先执行止盈，不再叠加网格卖出，避免双重减仓。
         tp_conflict = bool(
             tp_gains and p.ret is not None and h.category in tp_cats and h.code not in tp_excl
@@ -158,7 +157,7 @@ def rule_grid(db: Database, cfg: Config, rule: dict, today: str, snap: dict, out
             for k in range(last_zone + 1, zone + 1):
                 if k in open_levels:
                     continue
-                if cat_over or valuation_block or cap_block:
+                if valuation_block or cap_block:
                     continue
                 open_levels.add(k)
                 lv = levels[k - 1]
