@@ -3,6 +3,40 @@
 > 格式参考 Keep a Changelog；按版本倒序记录。提交哈希以 `git log` 为准。
 > 更新日期：2026-12-24
 
+## [v0.9] — 2026-12-24 — 定投计划自动写入 + 逐只投资策略
+
+### Added
+
+- **逐只策略引擎**：新增 `backend/strategy.py`（7 种角色 `core_value / grid / gold / dca_limited / bond / active / watch`、`ROLE_META`、`annualized_vol`、`ref_date / new_grid_state / grid_step / zone_for / sell_trigger_nav / family_key`、`reset_grid_anchor`、`build_strategies`）；每只基金输出角色策略、当前动作、金额（元 + 总资产占比）、理由、规则说明、波动/回撤、锚点与三档网格、DCA 信息、估值信息、权重与风险上限。锚点 `P0` 取 `anchor_date` 当日或之前最近净值；步长 `clamp(0.5×250日年化波动, 8%, 15%)`；三档预算 20/30/50%，每档独立反弹一格卖一格；满 `review_days`（180 天）且上涨且综合分 <70% 才自动上移；人工重设同样受保护并保留 history。`dca_limited` 强制不生成网格。
+- **定投计划**：新增 `backend/dca.py`（`FREQUENCIES / FREQUENCY_LABELS / DcaError`、`create_plan / update_plan / disable_plan / list_plans / plan_detail / apply_due_plans / active_daily_amounts`）；支持每日/每周/每月、`weekdays_only`、起止日期、暂停/恢复、改额、软停用；登记当天不补写（`active_from = max(start_date, 明天)`）；到期通过 `ledger.add_transaction` 写 `shares=0` 的在途 `buy` 流水；`dca_exec(plan_id, date)` 唯一保证幂等；交易日优先按库内 `nav` 日期，空库退化为周一至周五；周末/节假日跳过不自动顺延。
+- **数据库**：新增 `dca_plan` / `dca_exec` 表与索引；`Database` 增加 `nav_on_or_before / nav_dates_between / has_any_nav` 与定投计划/执行 CRUD；`SCHEMA` 变为 8 张表。
+- **规则升级**：`rules.py` 新增 `rule_grid` 状态机（`rule_state.strategy_grid` 保存锚点/步长/未平仓档位/区域/历史，生成 `grid_buy_lN / grid_sell_lN / grid_rebase`）与 `rule_active_review`（深回撤复核或超风险上限减仓）；`valuation_dca` 改用 PE/PB 综合分且仅 `core_value`；`rebalance` 改 5/25 带宽；`position_cap` 同基金 A/C 合并；删除旧 `drawdown_buy`。
+- **聚合与配置**：`calc.py` 新增 `valuation_score` 与 `rebalance_band`；`config.py` 新增 `strategy` 路径与 `Config.strategy`；新增 `config/strategy.example.yaml`（模板入库），真实 `config/strategy.yaml` 加入 `.gitignore`。
+- **任务与 HTTP**：`tasks.TASKS` 增加 `dca`，daily 流水线改为 `update → dca → check → report → 推送`；新增 `apply_dca_plan / update_dca_plan / disable_dca_plan / reset_grid_anchor`；`web.py` 新增 `GET/POST /api/dca-plans`、`PATCH/DELETE /api/dca-plans/<id>`、`POST /api/strategy/reset-anchor`；`/api/overview` 新增 `dca_plans / strategies / strategy_summary` 与综合估值字段；`cli.py` 新增 `dca` 子命令。
+- **报告与看板**：`report.py` 新增「三、定投计划」「七、逐只策略建议」，章节顺延至十章；`dashboard.py` 新增 `dca_plans / strategies / strategy_summary`；`frontend/index.html` 新增「定投计划」卡片（登记/列表/暂停启用/改额/删除/汇总）与「逐只投资策略建议」卡片（筛选/金额元+占比/三档网格/锚点/人工重设锚点），顶部新增「执行定投」按钮；`presenters.py` 增加新规则/动作文案。
+- **测试**：`tests/test_core.py` 新增 10 个用例（总 23 → 33），覆盖定投创建/自动写入/幂等/周末跳过/改额/暂停恢复/校验/周月计划/HTTP 流程、策略角色与金额、网格触发与反弹卖出、限额基金无网格、锚点人工保护、主动复核、A/C 合并上限、综合估值分档。
+- **文档**：同步 `API.md / DATABASE.md / ARCHITECTURE.md / PRODUCT.md / ROADMAP.md / ARCHITECTURE_REVIEW.md / README.md`；`DECISIONS.md` 新增 D013（逐只策略与慢网格）、D014（定投计划自动写入）。
+
+### Fixed
+
+- 修复 `strategy.py` 多处局部变量与模块函数同名导致的 `UnboundLocalError`（改用 `anchor_ref / fam_key`，并公开必要辅助函数）。
+- 修复估值倍数提升逻辑误把 `grid` 角色标成“估值定投 1.5x”，现仅作用于 `core_value`。
+- 为 `ledger.add_transaction` 增加可选 `today` 参数，使定投按执行日写入未来到期日时不触发“晚于今天”校验。
+- 确认定投执行写入与 `dca_exec` 插入之间若重复，会回滚刚写入流水，避免产生孤立在途记录。
+
+### Commits
+
+- 本版本代码/测试、文档、记忆提交见 `git log`（按 feat/test → docs → memory 惯例）。
+
+### Verified
+
+- `python -m unittest discover -s tests -q`：33 个用例全部通过（离线，约 6 秒）。
+- 只读真实数据 `build_dashboard_data + render_dashboard` 成功（33 只策略；汇总 `sell 2 / dca 5 / review 10 / pause 11 / hold 5`），真实库未写入。
+- 临时配置与真实库副本 + 本地服务 + `shot.py`：无头浏览器 `consoleErrors: 0`、无横向溢出、33 张策略卡片、2 个测试定投计划卡片渲染正常；截图布局检查通过；临时目录已删除、服务已停止。
+- 真实库 `data/fundmon.db` 未创建计划/流水、未跑新规则；真实 `config/strategy.yaml` 未入库。
+
+---
+
 ## [v0.8] — 2026-12-24 — 交易流水 / 今日操作录入（手工 MVP）
 
 ### Added

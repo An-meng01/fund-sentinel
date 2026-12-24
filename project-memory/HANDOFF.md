@@ -2,11 +2,11 @@
 
 > 用途：新会话 / 下一个 AI 从这里快速接手，不必回读历史对话。
 > 最后更新：2026-12-24
-> 交接时仓库状态：v0.8 交易流水 / 今日操作录入（手工 MVP）已完成（提交链：`feat` 代码/测试 → `docs` 文档 → `memory` 记忆，最新提交见 `git log --oneline -5`）；上一版本基线为 v0.7 P1 技术债清理（`2b8f3bf`）。
+> 交接时仓库状态：v0.9 定投计划自动写入 + 逐只投资策略已完成（提交链：`feat` 代码/测试 → `docs` 文档 → `memory` 记忆，最新提交见 `git log --oneline -5`）；上一版本基线为 v0.8 交易流水（`53e6d74` → `59f03ca` → memory）。
 
 ## 1. 一句话现状
 
-基金哨兵是本地 Python 3.13 + SQLite + 单页原生前端的个人基金监控工具，已支持 33 只多平台持仓（支付宝 + 天天基金，含在途金额）、五类规则、日报、低位指数雷达与本地 Web 看板；v0.7 关闭两项 P1 技术债（信号展示与任务编排各收敛为单一事实来源）；v0.8 新增交易账本 `backend/ledger.py`、`txn` 表、交易 API 与看板「今日操作」表单，支持加仓/在途确认/止盈/现金分红/红利再投与撤销，保存后自动重算持仓并刷新规则/日报/看板；交易批量导入仍是下一步。
+基金哨兵是本地 Python 3.13 + SQLite + 单页原生前端的个人基金监控工具；已支持 33 只多平台持仓（支付宝 + 天天基金，含在途金额）、交易账本 `ledger.py`、定投计划 `dca.py`（每日/每周/每月自动写入在途买入流水，幂等）、逐只策略引擎 `strategy.py`（7 种角色、慢网格锚点与三档、主动复核、金额元+占比、限购基金只定投不网格）、六类规则、日报、低位指数雷达与本地 Web 看板；真实库尚未登记定投计划、未写入交易流水，等待用户自行填写纳指/标普每日最大额度。
 
 ## 2. 接手必读（按顺序）
 
@@ -15,7 +15,17 @@
 3. `project-memory/TASKS.md` —— 当前待办与待用户确认事项。
 4. 与任务相关的 `docs/`：架构看 `ARCHITECTURE.md`，表结构看 `DATABASE.md`，接口/命令看 `API.md`，决策背景看 `DECISIONS.md`，排期看 `ROADMAP.md`，架构审查看 `ARCHITECTURE_REVIEW.md`。
 
-## 3. 本轮完成了什么（v0.8 交易流水 / 今日操作录入，2026-12-24）
+## 3. 本轮完成了什么（v0.9 定投计划 + 逐只策略，2026-12-24）
+
+- **定投计划**：新增 `backend/dca.py` 与 `dca_plan/dca_exec` 表；看板登记每日/每周/每月定投，登记次日起自动把到期定投经 `ledger.add_transaction` 写为 `shares=0` 的在途 `buy` 流水（计入在途与成本），用户确认份额后在「在途确认」录入；`dca_exec(plan_id,date)` 唯一防重复；暂停恢复从次日算、不补暂停期；删除软停用保留历史；交易日优先库内净值日期，空库退化周一至周五。
+- **逐只策略**：新增 `config/strategy.example.yaml`（真实 `strategy.yaml` 被 .gitignore 忽略）与 `backend/strategy.py`；7 种角色（`core_value / grid / gold / dca_limited / bond / active / watch`）；每只基金输出角色策略、当前动作、金额（元+占总资产%）、理由、网格锚点/步长/三档（20/30/50%、每档反弹一格卖一格）、自动复核（180 天 + 上涨 + 综合分<70%）与人工重设保护、限购基金强制无网格。
+- **规则升级**：`rules.py` 改为六类（`valuation_dca` 用 PE/PB 综合分仅 `core_value`、`grid` 状态机、`active_review`、`take_profit`、`rebalance` 5/25 带宽、`position_cap` A/C 合并），删除 `drawdown_buy`；`calc.py` 新增 `valuation_score / rebalance_band`。
+- **聚合/任务/接口**：`config.py` 新增 strategy 配置；`tasks.py` 的 `TASKS` 增加 `dca`，daily 改为 `update → dca → check → report → push`，新增定投增改停与锚点重设任务封装；`web.py` 新增 `/api/dca-plans` GET/POST/PATCH/DELETE 与 `/api/strategy/reset-anchor`；`/api/overview` 增加 `dca_plans / strategies / strategy_summary`；`cli.py` 新增 `dca`。
+- **前端与报告**：`frontend/index.html` 新增「定投计划」卡片与「逐只投资策略建议」卡片（筛选、金额元+占比、三档网格、重设锚点），顶部新增「执行定投」；`report.py` 新增「三、定投计划」「七、逐只策略建议」；`presenters.py` 补新规则/动作文案。
+- **测试**：总用例 23 → 33，全部离线通过；临时库 + 无头浏览器验证通过，真实库未写入测试数据。
+- **文档与记忆**：`DECISIONS.md` 新增 D013/D014；同步 `PRODUCT / ARCHITECTURE / DATABASE / API / ROADMAP / ARCHITECTURE_REVIEW / README` 与四件套。
+
+### v0.8 已完成（背景，保留备查）
 
 - **账本**：新增 `backend/ledger.py`（`KINDS / KIND_LABELS / LedgerError / HoldingState`、`replay`、`effective_holdings`、`add_transaction`、`list_transactions`、`void_transaction`）。`config/funds.yaml` 保持期初持仓基线不被直接改写；有效持仓 = 期初 + 有效流水按 `(date, id)` 重放；移动加权平均成本，在途先计成本后转份额，卖出按均价扣减并计算已实现盈亏，现金分红冲减成本，红利再投只增份额；撤销软删除，若导致后续流水失效则拒绝。
 - **存储**：`backend/db.py` 新增 `txn` 表与索引、`insert_txn / txns / void_txn / remove_txn`。
@@ -42,12 +52,8 @@
 
 ## 4. 已验证（2026-12-24 全部通过）
 
-- `python -m unittest discover -s tests -v`：23 个用例全部通过（离线，约 3–4 秒）；新增交易账本 3 个、HTTP 交易流程 1 个。
-- 临时隔离库（workspace `tmp_ui_v08`，`--root` 启动 `serve --no-open --port 8765`）+ `shot.py` 无头浏览器端到端：
-  - 买入确认 120 元/100 份 → 市值 293.20；在途加仓 100 元 → 393.20；撤销两笔回到 184.20；超卖 999 份报错不写库；
-  - 在途确认 50 元按净值 1.0 估算 50 份、现金分红 10 元（份额/净值禁用）、红利再投 5 份、逐笔撤销均正常；`consoleErrors: 0`。
-  - 离线快照：交易卡片与任务按钮 `display:none`、静态提示可见、`consoleErrors: 0`；真实库 `data/fundmon.db` 未写入测试流水；临时目录已删除、8765 空闲（清理了上一轮遗留的旧 `python -m backend serve` PID 19904）。
-- 上一轮 v0.7：19 个用例、`check/report/dashboard` 与 `serve` 冒烟均通过；33 只 / 43,398 条净值 / 63 指数 / 13 信号基线未被本轮改动（`txn` 表初始 0 条，期初持仓仍来自 `funds.yaml`）。
+- v0.9：`python -m unittest discover -s tests -q`：33 个用例全部通过（离线，约 6 秒）；只读 `build_dashboard_data` 返回 33 只策略（`sell 2 / dca 5 / review 10 / pause 11 / hold 5`）；临时副本 + `shot.py` 无头浏览器 `consoleErrors: 0`、无横向溢出、33 张策略卡片与 2 个测试定投计划渲染正常；截图布局检查通过；真实库与真实策略配置未被写入，临时目录已清理、服务已停止。
+- v0.8（上一轮）：23 个用例全部通过；临时隔离库 + `shot.py` 完成买入确认 120 元/100 份、在途加仓、在途确认、分红、红利再投与逐笔撤销全流程，`consoleErrors: 0`；离线快照隐藏写入口；真实库 `data/fundmon.db` 未写入测试流水。
 
 > 踩坑：
 > 1. 迁移时旧 `__pycache__` 与旧 `python -m fundmon serve` 进程曾导致接口报旧字段缺失；本轮又发现**上一轮遗留的旧 `python -m backend serve`（PID 19904）仍占着 8765**，因 Windows `SO_REUSEADDR` 新旧进程可同时绑定，请求被旧进程接走（首页是新代码的静态文件，但 `/api/overview` 不含 `transactions`、`/api/transactions` 404）。以后启动看板验证前先查 `Get-CimInstance Win32_Process -Filter "Name='python.exe'"` 与 `Get-NetTCPConnection -LocalPort 8765`，先清理旧服务；验证结束确认端口空闲。
@@ -56,16 +62,15 @@
 
 ## 5. 下一步建议（按优先级）
 
-1. **先让用户试用 v0.8**：真实交易由用户自己在实时看板「今日操作」录入；不要向真实库写测试数据，也不要替用户猜在途确认份额。可在下次会话询问用户真实使用反馈（字段是否顺手、是否需要编辑/删除更多类型）。
-2. **P2 技术债**（详见 `TASKS.md`）：
-   - AR-20261224-3：补 config/db/notify/fetch 异常/CLI 的离线单测（交易账本/HTTP 已覆盖）；
-   - AR-20261224-4：`frontend/index.html` 1,442 行接近 1,500 行阈值，下次加独立页面或大改前先评估拆分并记录 ADR；
-   - 评估轻量分层自检脚本（`docs/ARCHITECTURE.md` vs 实际 import）。
-3. **向用户确认**（不要擅自改用户配置）：
+1. **先让用户试用 v0.9**：在实时看板「定投计划」填写纳指/标普等限购基金每日最大额度（系统未替用户编造金额）；`019172` 与 `016452` 同指数是否分别定投由用户决定；确认后次日自动写入在途，确认份额时用「在途确认」。真实库未登记计划、未跑新规则，用户首次「一键更新 / 执行定投 / 跑规则」后生效。
+2. **前端单文件拆分（AR-20261224-4 已触发）**：`frontend/index.html` 1,877 行，超过 1,500 行阈值；下一轮大改前先写 ADR 并拆样式/脚本或静态资源。
+3. **P2 技术债**：AR-20261224-3 补齐 config/db/notify/fetch 异常/CLI 离线测试。
+4. **向用户确认（不要擅自改配置）**：
    - `category_targets` 是否调整（合并天天基金后债券/卫星超配、宽基/黄金低配）；
-   - 在途持仓确认份额（用户可用新表单录入，仍需本人核对确认单）；
-   - 公开仓库是否要改为 private。
-4. 之后按 `ROADMAP.md`：v0.8 后续交易明细批量导入（CSV/结构化文件 → 预览 → 确认，脱敏流水回放对账）→ v0.9 回测与自建分位 → v0.10 预算分配器/报表增强。
+   - 在途持仓确认份额（用户可用「在途确认」录入）；
+   - 公开仓库是否改 private；
+   - 逐只策略角色/网格预算是否按实际使用调整。
+5. 之后按 `ROADMAP.md`：v0.10 回测与自建分位 → v0.11 预算分配器/报表与前端增强。
 
 ## 6. 关键路径与运行方式
 
@@ -80,8 +85,8 @@ python -m backend dashboard
 python -m backend serve       # http://127.0.0.1:8765/
 ```
 
-- 真实持仓：`E:\fund_platform\config\funds.yaml`（已忽略，绝不提交）；模板 `config/funds.example.yaml`。
-- 本地数据：`data/fundmon.db`；日志：`logs/`；日报/看板：`reports/`（均忽略）。
+- 真实持仓：`E:\fund_platform\config\funds.yaml`（已忽略，绝不提交）、真实逐只策略/网格预算：`config\strategy.yaml`（已忽略，绝不提交）；模板 `config/funds.example.yaml`、`config/strategy.example.yaml`。
+- 本地数据：`data/fundmon.db`（含 `txn / dca_plan / dca_exec`）；日志：`logs/`；日报/看板：`reports/`（均忽略）。
 - 计划任务：`FundSentinel` 每天 21:20 → `E:\fund_platform\scripts\daily.bat` → `python -m backend daily`。
 - 桌面快捷方式：`基金哨兵看板.lnk` → `scripts/start_dashboard.bat` → `python -m backend serve`。
 - GitHub：`https://github.com/An-meng01/fund-sentinel`（public，main）。`gh` CLI 不可用，`git push` 可直接用 Windows 凭据。
@@ -91,10 +96,10 @@ python -m backend serve       # http://127.0.0.1:8765/
 - 当前环境为本地 Windows，Shell 用 **PowerShell**（Bash 工具不可用）。PowerShell 里避免多行 `python -c "..."`（会触发 ScriptBlock 错误），用 here-string 写临时 `.py` 再执行。
 - `.bat` 中注释只用 ASCII；设置 `set PYTHONUTF8=1` / `PYTHONIOENCODING=utf-8`；`register_task.ps1` 需要 UTF-8 BOM（Windows PowerShell 5.1）。
 - 无头校验脚本：`C:\Users\zengyue\AppData\Local\Doubao\User Data\Profile 2\.doubao\agent_mode\workspace\.skills\html\scripts\shot.py`，CLI 用法 `python shot.py <src> [out.png] --eval "<js>"`（或 `--eval-file <file>`）；本机 `python playwright` 未安装，只能走 CLI 模式；可传 URL 或本地 HTML。
-- 实时验证必须用临时隔离 root：`python -m backend --root <临时目录> serve --no-open --port 8765`，临时目录需含 `config/settings.yaml`（database 指向临时 `data/test.db`）、`funds.yaml`、`rules.yaml`，可用 `tests.test_core.make_env` 生成再 seed `upsert_nav` / `upsert_index_eva`；绝不对真实 root 发 POST/DELETE 交易。验证前清理旧 8765 进程，验证后停止服务并确认端口空闲。
+- 实时验证必须用临时隔离 root：`python -m backend --root <临时目录> serve --no-open --port 8765`，临时目录需含 `config/settings.yaml`（database 指向临时 `data/test.db`）、`funds.yaml`、`rules.yaml`（含 `strategy.yaml` 如需要）；可复制真实库副本到临时目录做只读预览，或 `tests.test_core.make_env` 生成再 seed `upsert_nav` / `upsert_index_eva`；绝不对真实 root 发 POST/DELETE/PATCH 交易、定投或锚点重设。验证前清理旧 8765 进程，验证后停止服务并确认端口空闲。
 - 本地 `docker` CLI 存在但 daemon 不可用（npipe 不存在），项目运行时也不需要它。
 - 修改组合宇宙（增删持仓）后重算当日信号：旧 `signal`/`rule_state` 会使冷却期阻止新结论，需按 `DATABASE.md` 第 6 节清理后重跑 `check`（注意影响范围）。
-- 隐私红线：`config/funds.yaml`、`data/*.db`、`logs/`、`reports/` 绝不提交；`docs/` 与 `project-memory/` 里不写个人金额/份额；提交前必看 `git status`。
+- 隐私红线：`config/funds.yaml`、`config/strategy.yaml`、`data/*.db`、`logs/`、`reports/` 绝不提交；`docs/` 与 `project-memory/` 里不写个人金额/份额/预算；提交前必看 `git status`。
 - 每个改进完成后提交并推送（用户明确要求）；commit message 用中文 `feat/test/docs/fix/refactor` 前缀。
 
 ## 8. 与用户的沟通约定
