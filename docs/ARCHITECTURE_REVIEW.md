@@ -1,0 +1,210 @@
+# 架构劣化审查（Architecture Review）
+
+> 依据 `AGENTS.md` 第 8 节制定。目的不是做一次性的架构设计，而是让 AI 和人类在项目持续演进中**定期、可重复地发现架构劣化**，并在它变成屎山之前处理。
+
+## 1. 什么时候必须做审查
+
+满足任一条件即触发一次审查，不得跳过：
+
+1. **每个独立功能完成之后**（新增规则类型、新增接口、新增数据源、新增前端页面、新增命令等）。
+2. **任何一次大型重构开始前与结束后**：开始前审查用于确认问题与目标架构，结束后审查用于确认没有引入新的耦合与重复。
+3. **每积累 10 个提交**，或距离上次审查超过 **14 天**（以 `project-memory/CHANGELOG.md` 与本节"审查记录"为准）。
+4. 出现以下劣化信号时随时触发：
+   - 一个新需求需要同时改 3 个以上互不相关的模块，或改动中出现大量"顺手改一下"；
+   - 同一条业务规则（如信号文案、金额口径、日期口径）在两个以上文件里各写了一份；
+   - 修复一个 bug 需要在多个地方加相同的 `if`；
+   - 有人提出"先复制一份旧的，新的另写"，或"为了兼容先保留旧代码"；
+   - 测试运行时间明显变长、经常需要联网或手工准备才能跑。
+
+审查本身是轻量的：以读代码和运行现成命令为主，不要求新增代码；发现的问题按第 4 节处理。
+
+## 2. 审查范围与硬约束
+
+以 `docs/ARCHITECTURE.md` 的分层为基准，逐项核对实际代码是否仍然符合：
+
+| 层 | 目录 / 文件 | 允许依赖 | 禁止事项 |
+|---|---|---|---|
+| 数据抓取 | `backend/fetch/` | 仅标准库 | 不得读写数据库、不得依赖 config/占位业务逻辑；对外部 JSON/JS 返回值必须校验 |
+| 存储 | `backend/db.py` | 标准库 `sqlite3`、`json` | 不得包含业务计算、不得发起网络请求 |
+| 配置 | `backend/config.py` | PyYAML、dataclasses | 不得写业务规则；不得隐式读取持仓以外的运行数据 |
+| 领域计算 | `backend/calc.py`、`rules.py`、`radar.py` | config、db（只读查询）、彼此 | 不得发起网络请求、不得拼 HTML/Markdown、不得调用 CLI |
+| 展示输出 | `backend/report.py`、`notify.py`、`web.py` | 领域模块、config、db | 展示层不得反向定义领域规则；信号文案/动作语义只能有一个权威来源 |
+| 编排入口 | `backend/cli.py`、`__main__.py` | 以上各层 | 不得把核心业务逻辑写在 CLI 参数解析里；同一流水线不得在 CLI 与 Web 各复制一份 |
+| 前端 | `frontend/index.html` | 仅浏览器原生能力 + 后端 JSON API | 不得引入外部 CDN 运行时依赖、不得在 JS 里重新实现业务规则（只做格式化与展示） |
+
+## 3. 审查清单（逐项打勾并给出证据）
+
+每项都要写明"通过 / 有问题（列出文件:行号）/ 不适用"，不允许只写"感觉还行"。
+
+### A. 重复与单一事实来源
+
+- [ ] 同一条业务口径（市值、盈亏、在途、平台、信号动作文案、日期选择、定投倍数）是否只有一个实现？
+- [ ] `backend/` 中是否存在多个生成同一类文案/标签/对象的函数？
+- [ ] 同一段任务流水线（如 `update → check → report → dashboard → push`）是否只在 CLI 和 Web 的其中一处定义？
+- [ ] 前端展示层的文案/计算是否与后端重复，且可能随时间漂移？
+
+### B. 耦合与模块边界
+
+- [ ] `backend/web.py` 是否同时承担"HTTP 传输 + 视图数据组装 + 任务编排"？体量是否已接近需要拆分的阈值？
+- [ ] `backend/cli.py` 中的 `cmd_*` 是否被 Web 复用，还是 Web 又写了一份？
+- [ ] 是否存在循环 import、或为了绕开循环而使用局部 import 的合理性问题？
+- [ ] 新增功能是否只落在合适层，而不是"哪里能跑就塞哪里"？
+
+### C. 死代码与遗留物
+
+- [ ] 是否存在无调用方的函数、类、常量、配置项、HTML 元素、CSS 类？
+- [ ] 是否存在注释掉的旧代码、`TODO`/`FIXME` 长期未处理、临时调试输出？
+- [ ] 旧文档中的过时命令/路径（如仍写 `python -m fundmon`）是否已清除？
+- [ ] 依赖（`pyproject.toml`）是否都是当前真正需要的？
+
+### D. 测试与可验证性
+
+- [ ] 当前自动化测试是否全部离线通过？`python -m unittest discover -s tests` 结果是多少？
+- [ ] 新增/修复的功能是否有对应测试？Bug 修复是否带回归测试？
+- [ ] 测试是否覆盖：规则触发/冷却/状态机、多平台与在途口径、报告关键字段、看板数据与接口、外部数据解析与异常？
+- [ ] 是否存在只能靠手工点击或联网才能验证的核心逻辑？
+
+### E. 基金业务与数据口径（项目特别要求）
+
+- [ ] 是否严格区分**基金正式净值**与**盘中估值**？（本项目只使用正式单位净值，不引入盘中估算值）
+- [ ] 是否区分**指数估值数据**与**基金自身数据**？主动型基金与无对应指数的基金是否仍保持 `tracked_index: null`，没有被硬套指数 PE/PB？
+- [ ] 报告、看板、信号中是否体现数据来源、净值日期/估值日期？
+- [ ] 外部接口的超时、重试、失败降级、空数据/异常值处理是否仍在？
+- [ ] 持仓（份额、成本、在途）与历史净值是否保持可追溯，反推口径是否在配置或文档中注明？
+
+### F. 前端与文档
+
+- [ ] `frontend/index.html` 单文件规模是否仍可控（基线 1073 行）？是否仍无外部 CDN / 构建依赖？
+- [ ] 前端是否只消费 API / 内嵌 boot 数据，没有偷偷复制业务计算？
+- [ ] `docs/PRODUCT.md`、`ARCHITECTURE.md`、`DATABASE.md`、`API.md`、`DECISIONS.md`、`ROADMAP.md` 与实际代码/命令/表结构是否一致？
+- [ ] `project-memory/` 四个文件是否反映最近一次改动？
+
+## 4. 问题分级与处理规则
+
+| 级别 | 定义 | 处理要求 |
+|---|---|---|
+| **P0 架构阻塞** | 已导致数据错误、口径混乱、无法测试，或继续开发必然大面积返工 | 立即停止新功能开发，先提交重构方案并修复；修复前不得在该区域叠加新功能 |
+| **P1 明显劣化** | 已有实质重复、职责混杂、边界破坏，短期不修会持续放大维护成本 | 写入 `project-memory/TASKS.md` 的 P1；下一次触及相关模块时优先处理，或专门排期重构 |
+| **P2 改进建议** | 暂时可接受，但值得记录 | 写入 `project-memory/TASKS.md` 的 P2/Backlog，不阻塞当前任务 |
+| **通过** | 未发现问题 | 在审查记录中简要写明 |
+
+原则：
+
+- P1 及以上问题**必须**有明确去向（立即修 / 进入 TASKS 并注明触发条件），不能只在对话里提一句就忘掉。
+- 若判断属于"值得直接推翻重来"的结构性问题，按 `AGENTS.md` 第 3、4 节提交重构方案（问题、目标架构、成本/风险评估、迁移与回滚方式），得到确认后再改代码。
+- 审查报告本身不直接改业务代码；修复完成后要在下一次审查记录中确认关闭。
+
+## 5. 证据采集命令（Windows PowerShell，项目根目录执行）
+
+```powershell
+# 1) 测试是否全绿、耗时多少
+python -m unittest discover -s tests
+
+# 2) 后端各模块规模（关注单文件异常膨胀）
+Get-ChildItem backend -Recurse -Filter *.py | ForEach-Object {
+  "{0,5} {1}" -f (Get-Content $_.FullName).Count, $_.FullName.Replace((Get-Location).Path + '\', '')
+}
+
+# 3) 前端规模与外部依赖
+(Get-Content frontend\index.html).Count
+Select-String -Path frontend\index.html -Pattern 'https?://|cdn|unpkg|jsdelivr' | Select-Object -First 20
+
+# 4) 分层违规粗查：抓取层是否碰了 db/config，领域层是否碰了网络/HTML
+Select-String -Path backend\fetch\*.py -Pattern 'from \.|import sqlite3|from \.\.|config|db'
+Select-String -Path backend\calc.py,backend\rules.py,backend\radar.py -Pattern 'urllib|http|html|markdown'
+
+# 5) 过时命令/路径残留
+Select-String -Path README.md,docs\*.md,project-memory\*.md,scripts\* -Pattern 'python -m fundmon|fundmon/web|docs/DESIGN'
+
+# 6) 重复定义粗查（同名函数/相似文案）
+Select-String -Path backend\*.py -Pattern '^def '
+```
+
+> 注意：粗查命令只用于提示线索，最终结论以阅读代码为准；不要在审查时顺手改业务代码（除非问题本身是 P0）。
+
+## 6. 审查记录格式
+
+每次审查在文件末尾"审查记录"表格追加一行，并在需要时把详细说明写入 `project-memory/CHANGELOG.md` 或 `TASKS.md`：
+
+| 日期 | 触发原因 | 结论 | P0 | P1 | P2 | 记录位置 |
+|---|---|---|---|---:|---:|---|
+| YYYY-MM-DD | 功能完成 / 10 次提交 / 14 天 / 信号 | 健康 / 需关注 / 需重构 | 0 | 0 | 0 | `TASKS.md` |
+
+详细发现使用以下模板（写在当次审查的补充段落或对应任务项中）：
+
+```text
+### AR-YYYYMMDD-N 标题
+- 级别：P1
+- 位置：backend/xxx.py:12（证据）
+- 现象：做了什么重复/耦合/遗留
+- 影响：会导致什么具体问题
+- 建议：最小可行修复方案
+- 去向：立即修复 / TASKS P1（触发条件：下次修改 xxx 时）/ P2 Backlog
+```
+
+## 7. 审查记录
+
+| 日期 | 触发原因 | 结论 | P0 | P1 | P2 | 记录位置 |
+|---|---|---|---|---:|---:|---|
+| 2026-12-24 | 项目目录与文档体系重构（backend/frontend 分离）后首次基线审查 | 整体健康，存在 2 项 P1 技术债，不阻塞当前功能 | 0 | 2 | 3 | 下方基线记录 + `project-memory/TASKS.md` |
+
+### 基线审查 2026-12-24（重构后首次）
+
+**通过项**
+
+- 分层职责基本清晰：`backend/fetch/` 仅标准库、独立于 db/config；`backend/db.py` 只做 SQLite 存取；`calc/rules/radar` 不发起网络请求、不生成 HTML；`frontend/index.html` 为纯原生单页，全文 0 条外部 URL / CDN 引用。
+- 外部数据解析与异常有基本防线：东财 `parse_pingzhong` 校验失败抛 `FetchError`；`cmd_update` 单只基金失败不阻断整体；估值抓取失败记录日志并继续。
+- 业务口径已写入文档并在配置中可追溯：`tracked_index: null` 明确表示无对应指数，不套用代理；多平台与在途金额在日报/看板一致。
+- 自动化测试 14 个用例离线全部通过，覆盖解析、回撤/倍数、五类规则核心路径、多平台与在途、报告关键字段、看板数据与 HTTP 接口。
+
+**发现的问题**
+
+```text
+### AR-20261224-1 信号动作文案/对象描述在 report 与 web 两处实现
+- 级别：P1
+- 位置：backend/report.py 的 ACTION_LABELS / 信号渲染 与 backend/web.py:42-57 `_action_label` / `_signal_object`
+- 现象：`_action_label` 在 web.py 里重新拼接 `dca_*` / `take_profit_t*` 文案，而 report.py 自己也有一套分支拼接；两处对同一个 `take_profit_t1` 已出现不一致（web: `分批止盈 · 第1档`，report: `分批止盈（第 1 档）`）。
+- 影响：未来新增规则或调整文案时容易只改一处，日报与看板显示已开始漂移。
+- 建议：抽一个共享的展示辅助模块（例如 backend/presenters.py 或 signals 相关模块），report 与 web 都调用它；补一条断言两处输出一致的测试。
+- 去向：TASKS P1（触发条件：下一次新增/修改规则类型或信号展示时优先处理）
+```
+
+```text
+### AR-20261224-2 每日任务流水线在 CLI 与 Web 各实现一遍
+- 级别：P1
+- 位置：backend/cli.py `cmd_daily` / `cmd_update` / `cmd_check` / `cmd_report` 与 backend/web.py `run_task`
+- 现象：`run_task("daily")` 重新按顺序调用 update/check/report/write_dashboard_static/push 并自行组装消息；`update/check/report` 分支也重复调用 `write_dashboard_static`；部分消息格式与 CLI 日志重复。
+- 影响：一处改了步骤（例如新增快照或通知），另一处容易漏改；后续加任务类型成本翻倍。
+- 建议：把"任务编排"收敛到一个模块（例如 backend/tasks.py），CLI 与 Web 都调用同一套函数并返回结构化结果，展示层各自格式化。
+- 去向：TASKS P1（触发条件：下一次改动 `run_task` 或 `daily` 流程时优先处理）
+```
+
+```text
+### AR-20261224-3 自动化测试仍有覆盖空白
+- 级别：P2
+- 位置：tests/test_core.py（14 个用例）
+- 现象：尚未覆盖 config 默认值深度合并/路径解析边界、db 重复 upsert 幂等与 rule_state 细节、notify 推送 payload/关闭分支、fetch 的 HTTP 失败/超时/重试路径、CLI 参数解析。
+- 影响：改动这些区域时缺少回归保护。
+- 建议：触及对应模块时补充离线测试（用本地假数据/monkeypatch），不要求一次补齐。
+- 去向：TASKS P2
+```
+
+```text
+### AR-20261224-4 frontend/index.html 单文件体量已过千行
+- 级别：P2
+- 位置：frontend/index.html（1073 行，内联 CSS/JS）
+- 现象：在"无构建链、单文件可离线打开"的约束下可接受，但继续增加页面/交互会降低可读性。
+- 影响：多人/AI 同时改动容易冲突，定位样式与逻辑成本上升。
+- 建议：维持当前单文件方案；当超过约 1500 行或需要新增独立页面时，再评估是否引入无依赖的多文件静态结构或构建工具（届时记录 ADR）。
+- 去向：TASKS P2
+```
+
+```text
+### AR-20261224-5 文档与命令路径曾长期写死旧包名
+- 级别：P2（本次重构已处理）
+- 位置：README.md、scripts/*.bat、旧 docs/DESIGN.md
+- 现象：旧文档与脚本均使用 `python -m fundmon` 和 `fundmon/web/index.html`；本次重构已全部改为 `python -m backend` 与 `frontend/index.html`，旧 DESIGN.md 内容已拆分迁移到 PRODUCT/ARCHITECTURE/DATABASE/DECISIONS/ROADMAP 并删除。
+- 影响：已消除。
+- 建议：每次改目录/命令时执行第 5 节第 5 条粗查，避免文档漂移。
+- 去向：已关闭
+```

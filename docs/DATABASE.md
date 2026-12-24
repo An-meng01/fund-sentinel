@@ -1,0 +1,192 @@
+# 数据库设计（DATABASE）
+
+> 引擎：SQLite 3（Python 标准库 `sqlite3`）
+> 默认路径：`data/fundmon.db`（可在 `config/settings.yaml` 的 `paths.database` 覆盖；已 `.gitignore`）
+> 唯一访问层：`backend/db.py`（其他模块不得自行拼 SQL 直连）
+> 更新日期：2026-12-24
+
+## 1. 表总览
+
+| 表 | 主键 / 唯一约束 | 用途 | 写入方 |
+|---|---|---|---|
+| `nav` | `PRIMARY KEY (code, date)` | 基金历史正式净值（单位/累计/日涨跌） | `cmd_update` → `upsert_nav` |
+| `index_eva` | `PRIMARY KEY (index_code, date)` | 指数估值每日快照（蛋卷） | `cmd_update` → `upsert_index_eva` |
+| `signal` | `id` 自增；`UNIQUE (date, rule_id, fund_code, action)` | 规则引擎触发的信号 | `run_rules` → `add_signal` |
+| `rule_state` | `PRIMARY KEY (rule_id, key)` | 规则冷却期与状态机（如止盈档位） | `run_rules` → `set_state` |
+| `run_log` | `PRIMARY KEY (task, run_date)` | 每次批处理任务的运行摘要 | `cli.cmd_*` / `web.run_task` → `log_run` |
+
+持仓（`shares / cost / platform / in_transit / tracked_index ...`）与规则阈值**不存数据库**，分别来自 `config/funds.yaml` 和 `config/rules.yaml`，由 `backend/config.py` 加载为 `Holding` / dict。这样改配置无需数据库迁移，也避免真实持仓进入可被误提交的 `.db` 之外的第二份文件。
+
+## 2. DDL（与 `backend/db.py: SCHEMA` 保持一致）
+
+```sql
+CREATE TABLE IF NOT EXISTS nav (
+    code TEXT NOT NULL,
+    date TEXT NOT NULL,
+    unit REAL,
+    acc REAL,
+    daily_pct REAL,
+    PRIMARY KEY (code, date)
+);
+
+CREATE TABLE IF NOT EXISTS index_eva (
+    index_code TEXT NOT NULL,
+    date TEXT NOT NULL,
+    name TEXT,
+    pe REAL,
+    pb REAL,
+    pe_pct REAL,
+    pb_pct REAL,
+    dividend_yield REAL,
+    eva_type TEXT,
+    source TEXT,
+    PRIMARY KEY (index_code, date)
+);
+
+CREATE TABLE IF NOT EXISTS signal (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    date TEXT NOT NULL,
+    rule_id TEXT NOT NULL,
+    fund_code TEXT NOT NULL,
+    action TEXT NOT NULL,
+    message TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'new',
+    created_at TEXT NOT NULL,
+    UNIQUE (date, rule_id, fund_code, action)
+);
+
+CREATE TABLE IF NOT EXISTS rule_state (
+    rule_id TEXT NOT NULL,
+    key TEXT NOT NULL,
+    last_fired TEXT,
+    state_json TEXT,
+    updated_at TEXT,
+    PRIMARY KEY (rule_id, key)
+);
+
+CREATE TABLE IF NOT EXISTS run_log (
+    task TEXT NOT NULL,
+    run_date TEXT NOT NULL,
+    status TEXT NOT NULL,
+    detail TEXT,
+    created_at TEXT,
+    PRIMARY KEY (task, run_date)
+);
+```
+
+> 数据库初始化由 `Database.__init__` 执行 `executescript(SCHEMA)`，全部为 `IF NOT EXISTS`，可重复打开；目前没有版本化迁移表（见第 6 节约定）。
+
+## 3. 字段口径
+
+### 3.1 `nav` 基金净值
+
+| 字段 | 类型 | 口径 |
+|---|---|---|
+| `code` | TEXT | 基金代码，6 位字符串（如 `013309`、`021540`），与 `funds.yaml` 的 `holdings[].code` 对应 |
+| `date` | TEXT | 净值日期 `YYYY-MM-DD`（东八区）；QDII 通常比 A 股基金晚一天 |
+| `unit` | REAL | 单位净值（元）；计算市值用此字段 |
+| `acc` | REAL | 累计净值（元），仅参考，不参与市值计算 |
+| `daily_pct` | REAL | 日涨跌，**小数**（`0.02` = +2%；抓取时由百分数 ÷100）；缺失为 NULL |
+
+- 仅存**基金公司正式披露的单位净值**，不存盘中估值/估算净值。
+- 写入：`INSERT ... ON CONFLICT(code,date) DO UPDATE`，重复抓取幂等。
+- 查询：`nav_history(code, limit)` 返回按日期升序的最近 N 条；`latest_nav_map()` 取每只基金各自最新一天（不是全表最大日期），适配 QDII 日期差。
+
+### 3.2 `index_eva` 指数估值快照
+
+| 字段 | 类型 | 口径 |
+|---|---|---|
+| `index_code` | TEXT | 蛋卷指数代码（如 `SH000300`、`HKHSTECH`、`SP500`、`NDX`） |
+| `date` | TEXT | 估值日期 `YYYY-MM-DD`（蛋卷返回 `MM-DD` 时按当年补全，跨年回退） |
+| `name` | TEXT | 指数名称 |
+| `pe` / `pb` | REAL | 指数 PE / PB |
+| `pe_pct` / `pb_pct` | REAL | 历史百分位，**0~1 小数**（`0.03` = 3% 分位） |
+| `dividend_yield` | REAL | 股息率，**小数**（`0.02` = 2%）；缺失 NULL |
+| `eva_type` | TEXT | 蛋卷估值状态标签（如 `low` / `normal` / `high`） |
+| `source` | TEXT | 数据来源标识（默认 `danjuan`） |
+
+- 这是**指数**的估值数据，不是基金自身估值；主动型基金/无对应指数基金在配置里 `tracked_index: null`，不得拿指数 PE/PB 硬套。
+- 蛋卷只提供**当前快照**，无历史分位序列；本项目每日 `update` 逐日沉淀 `index_eva` 历史，后续可据此自建滚动分位。
+- 写入：`ON CONFLICT(index_code,date) DO UPDATE`，幂等。
+
+### 3.3 `signal` 规则信号
+
+| 字段 | 类型 | 口径 |
+|---|---|---|
+| `date` | TEXT | 信号日期，默认取持仓基金最新净值日期的最大值；可用 `check --date` 覆盖 |
+| `rule_id` | TEXT | 规则 ID：`valuation_dca` / `take_profit` / `rebalance` / `drawdown_buy` / `position_cap` |
+| `fund_code` | TEXT | 基金代码；大类再平衡信号用 `cat:<category>`（如 `cat:bond`） |
+| `action` | TEXT | 动作码，如 `dca_1.5x`、`take_profit_t1`、`rebalance_buy`、`rebalance_sell`、`drawdown_buy`、`position_cap` |
+| `message` | TEXT | 面向用户的中文提示语（含金额/比例/理由） |
+| `status` | TEXT | 默认 `new`，当前未做已读/处理状态流转 |
+| `created_at` | TEXT | 本地时间 `YYYY-MM-DD HH:MM:SS` |
+
+- **去重**：`UNIQUE (date, rule_id, fund_code, action)` + `INSERT OR IGNORE`；同一天重复跑 `daily` 不产生重复记录。`add_signal` 返回是否真正插入。
+- 冷却期由 `rule_state.last_fired` + 规则 `cooldown_days` 控制，与 `signal` 去重互补（跨天频率控制）。
+
+### 3.4 `rule_state` 规则状态
+
+| 字段 | 类型 | 口径 |
+|---|---|---|
+| `rule_id` | TEXT | 规则 ID |
+| `key` | TEXT | 状态键：冷却记录通常为基金代码 / `cat:<category>`；止盈状态机按基金代码保存档位 |
+| `last_fired` | TEXT | 最近触发日期 `YYYY-MM-DD`（用于冷却计算） |
+| `state_json` | TEXT | JSON 字符串，存放规则自定义状态（如止盈 `{"tier": 1}`）；`last_fired` 不重复放入 |
+| `updated_at` | TEXT | 更新时间 |
+
+- `get_state` 返回 `{"last_fired": ..., **state_json}`；`state_json` 解析失败时仅忽略状态部分，不抛错。
+- 维护提示：修改规则语义/清理测试数据时，可能需要同时清 `signal` 与 `rule_state` 后重跑 `check`，否则冷却期会阻止当日重算。
+
+### 3.5 `run_log` 运行日志
+
+| 字段 | 类型 | 口径 |
+|---|---|---|
+| `task` | TEXT | 任务名：`update` / `check` / `daily`（Web 触发的 `run_task` 也会写 `daily`） |
+| `run_date` | TEXT | 运行自然日 `YYYY-MM-DD` |
+| `status` | TEXT | `ok`（全部成功）/ `partial`（部分基金失败）/ `failed` |
+| `detail` | TEXT | 摘要，截断至 2000 字符（如 `nav_ok=33 nav_fail=0 eva=63 eva_err=None`） |
+| `created_at` | TEXT | 本地时间 |
+
+- 主键 `(task, run_date)`：同一天同一任务重复执行会**覆盖**为最后一次结果（不是追加审计日志）；需要逐次历史时看 `logs/` 文本日志。
+
+## 4. 读写路径与事务
+
+| 操作 | 方法 | 说明 |
+|---|---|---|
+| 初始化 | `Database(path)` | 建目录、`executescript(SCHEMA)`、`commit` |
+| 净值写入 | `upsert_nav(rows)` | 批量 `executemany` + 单次 `commit`；空列表返回 0 |
+| 净值读取 | `nav_history / latest_nav / latest_nav_map` | 只读 |
+| 估值写入 | `upsert_index_eva(rows)` | 批量 `executemany` + `commit` |
+| 估值读取 | `latest_eva_map / latest_eva` | 每指数最新快照 |
+| 信号写入 | `add_signal(...)` | `INSERT OR IGNORE`，返回是否新增 |
+| 信号读取 | `signals(date=None, limit=50) / signal_dates()` | 按 `id DESC` 最新优先 |
+| 状态读写 | `get_state / set_state` | UPSERT，`state_json` 自动 JSON 序列化 |
+| 运行日志 | `log_run` | UPSERT，`detail[:2000]` |
+
+- 每次写操作立即 `commit()`（自动提交、无长事务）；SQLite 单文件，写入并发由 CLI 单进程 + Web `_TASK_LOCK` 串行保证。
+- `Database` 实现 `__enter__/__exit__`，CLI 与 Web 都使用 `with Database(cfg.db_path) as db:`。
+
+## 5. 当前数据规模（2026-12-24 快照）
+
+| 项 | 值 |
+|---|---|
+| 数据库文件 | `data/fundmon.db`（约 3.5 MB） |
+| 持仓基金 | 33 只（支付宝 27 + 天天基金 6） |
+| `nav` 行数 | 43,398 条（33 只基金全部入库，最新净值 2026-12-23） |
+| `index_eva` | 63 个指数（最新估值日 2026-12-23） |
+| `signal` | 13 条（最新信号日 2026-12-23） |
+
+> 以上为本地运行态数据，会随每次 `update` 变化，仅作健康检查参考。
+
+## 6. 变更与迁移约定（重要）
+
+1. **禁止**在没有迁移方案与用户确认的情况下删除表/字段或改写历史数据。
+2. 当前无 `schema_version` 表；新增表可用 `CREATE TABLE IF NOT EXISTS`。若需变更既有表结构（加列/改约束），必须先补一个幂等的轻量迁移函数（例如 `PRAGMA table_info(...)` 检查后再 `ALTER TABLE`），并在 `CHANGELOG.md` 与 `DATABASE.md` 记录；涉及数据回填时先备份 `data/fundmon.db`。
+3. 排查/刷新当日信号时可执行（确认影响后再操作）：
+   ```sql
+   DELETE FROM signal WHERE date = 'YYYY-MM-DD';
+   DELETE FROM rule_state WHERE rule_id = '...';
+   ```
+   修改组合宇宙（增删持仓）后若需重算当日再平衡信号，通常需要清理 `signal` 与 `rule_state` 后重跑 `python -m backend check`。
+4. 测试必须使用临时目录的独立数据库（`tests/test_core.py: make_env`），严禁触碰 `data/fundmon.db`。
+5. 真实持仓只存在 `config/funds.yaml`（已忽略）；数据库与报告虽也在忽略目录，仍需避免把个人金额贴到 issue/日志/仓库。
