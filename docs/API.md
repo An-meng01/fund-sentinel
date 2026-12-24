@@ -2,7 +2,7 @@
 
 > 更新日期：2026-12-24
 > 实现位置：`backend/web.py`（HTTP 传输）、`backend/dashboard.py`（视图数据与静态快照）、`backend/tasks.py`（任务编排）、`backend/cli.py`（命令行）
-> 适用版本：v0.13.0（无新增后端接口；前端新增基金详情子路由 `#/fund/<code>`，复用 `/api/overview` 与 `GET /api/nav`；v0.12 的 `data_status / analytics`、策略 `what_if`、`GET /api/backup` 与 `backup / restore` 保持）
+> 适用版本：v0.13.1（策略新增 `position_alert` 与 `triggers[].plan_text`，主动基金超上限改为仓位提醒；无新增后端接口；基金详情子路由 `#/fund/<code>` 复用 `/api/overview` 与 `GET /api/nav`，走势叠加 MA20/MA60 与触发价线；v0.12 的 `data_status / analytics`、策略 `what_if`、`GET /api/backup` 与 `backup / restore` 保持）
 > 前端源码：`frontend/index.html`（骨架）+ `frontend/styles.css` + `frontend/app.js`，`/` 返回三者内联后的单页 HTML。
 
 ## 1. HTTP 服务
@@ -96,7 +96,9 @@
                       "ma": null, "days": null, "nav": 0.90, "threshold_nav": 0.90,
                       "current_nav": 0.90, "distance_pct": 0.0, "triggered": true, "status": "已触发",
                       "ratio": null, "amount_yuan": 100.0, "raw_amount_yuan": 100.0,
-                      "budget_limited": false, "budget_blocked": false}],
+                      "budget_limited": false, "budget_blocked": false,
+                      "plan_text": "净值回落到 0.9000（还需下跌 0.00%） → 买入约 100.00 元"}],
+       "position_alert": null,
        "strategy_budget_yuan": 500.0, "budget_used_yuan": 100.0, "budget_remaining_yuan": 400.0,
        "budget_basis": "cost", "weight": 0.02, "group_weight": 0.02, "max_weight": 0.05,
        "vol": 0.21, "drawdown_250": -0.18, "nav": 0.90, "nav_date": "2026-01-05",
@@ -178,7 +180,7 @@
 | `signals[]` | 当日信号（最新在前，最多 50 条）：规则 ID/中文名、动作码/中文标签、对象（基金 `名称（代码）` 或 `大类名称（大类）`）、完整提示；`rule_name / action_label / object` 由 `backend/presenters.py` 统一生成（`take_profit_tN` → `分批止盈（第 N 档）`） |
 | `dca[]` | `valuation_dca.bindings` 中每个指数对应的定投倍数行；`score` 为 PE/PB 综合分（`pe_pct`、`pb_pct` 的平均，缺一个时用另一个）；无估值时 `score=null, mult=null, label="暂无估值"`；`proxy=true` 表示代理指数 |
 | `dca_plans[]` | 定投计划（含已停用）；`active_from` 为首次自动执行起算日（登记次日与 `start_date` 较晚者；恢复后重置为恢复次日）；`exec_count/invested_amount` 只统计未撤销流水；`last_exec_date` 为最近一次有效执行日（无则为 `null`） |
-| `strategies[]` | 逐只策略建议（按动作优先级 sell→buy→dca→review→pause→hold 排序）：`code/name/category/role/role_label/strategy_name/action_kind/action/amount_yuan/amount_pct/reason/detail/buy_rule/sell_rule/exit_rule/profile/thesis/indicators/triggers/strategy_budget_yuan/budget_used_yuan/budget_remaining_yuan/budget_basis/weight/group_weight/max_weight/vol/drawdown_250/nav/nav_date/anchor/levels/grid_budget/dca/valuation/what_if/category_overweight/category_underweight`；`anchor` 为 `{p0, date, step, next_review, history}`（无网格为 `null`）；`levels[]` 每档 `{level, nav, drop_pct, ratio, amount_yuan, amount_pct, status}`（`status` 为中文状态如 等待/已买/已卖）；`dca` 为启用中的定投计划摘要（日投/月投折算与计划数）或无则 `null`；`triggers[]` 每项为自定义条件状态：`idx/side/kind/label/ma/days/nav/threshold_nav/current_nav/distance_pct/triggered/status/ratio/amount_yuan/raw_amount_yuan/budget_limited/budget_blocked`；`budget_basis` 为 `cost`（配置 `budget_yuan`，按持仓成本占用）或 `market_value`（未配置时以 `max_weight × 总资产` 的市值口径）；`what_if` 为执行后模拟（`actionable/delta_pct/weight_before/weight_after/group_weight_before/group_weight_after/max_weight/cap_room_after/budget_remaining_before/budget_remaining_after/will_exceed_cap`，总资产为 0 时为 `null`） |
+| `strategies[]` | 逐只策略建议（按动作优先级 sell→buy→dca→review→pause→hold 排序）：`code/name/category/role/role_label/strategy_name/action_kind/action/amount_yuan/amount_pct/reason/detail/buy_rule/sell_rule/exit_rule/profile/thesis/indicators/triggers/position_alert/strategy_budget_yuan/budget_used_yuan/budget_remaining_yuan/budget_basis/weight/group_weight/max_weight/vol/drawdown_250/nav/nav_date/anchor/levels/grid_budget/dca/valuation/what_if/category_overweight/category_underweight`；`position_alert`（v0.13.1）在有 `max_weight` 且同基金合并仓位超限时为 `{over_cap, max_weight, group_weight, excess_weight, trim_amount_yuan, text}`，否则 `null`（主动基金超限只提醒，不覆盖主动作）；`anchor` 为 `{p0, date, step, next_review, history}`（无网格为 `null`）；`levels[]` 每档 `{level, nav, drop_pct, ratio, amount_yuan, amount_pct, status}`（`status` 为中文状态如 等待/已买/已卖）；`dca` 为启用中的定投计划摘要（日投/月投折算与计划数）或无则 `null`；`triggers[]` 每项为自定义条件状态：`idx/side/kind/label/ma/days/nav/threshold_nav/current_nav/distance_pct/triggered/status/ratio/amount_yuan/raw_amount_yuan/budget_limited/budget_blocked/plan_text`（`plan_text` 为 v0.13.1 可执行中文描述，含目标净值/均线、距现价幅度与金额说明）；`budget_basis` 为 `cost`（配置 `budget_yuan`，按持仓成本占用）或 `market_value`（未配置时以 `max_weight × 总资产` 的市值口径）；`what_if` 为执行后模拟（`actionable/delta_pct/weight_before/weight_after/group_weight_before/group_weight_after/max_weight/cap_room_after/budget_remaining_before/budget_remaining_after/will_exceed_cap`，总资产为 0 时为 `null`） |
 | `data_status` | 数据状态（v0.12）：`overall`（`ok/warn/stale/empty`）、`as_of`、`items[]`（顶部状态条：`key/label/value/status/detail`）、`issues[]`（`level/error|warn|info`、`key/title/detail`）及净值/估值/任务/待确认/备份明细；与 `analytics.data_status` 同源 |
 | `analytics` | 组合分析（v0.12，纯只读）：`as_of / method / periods{6m,1y,3y} / account / concentration / health / data_status / risk_asset_weight`；`periods.*` 含 `available/reason/start/end/trading_days/calendar_days/cum_return/annualized_return/volatility/max_drawdown/max_drawdown_peak/max_drawdown_trough/sharpe/calmar/best_day/worst_day/curve[{d,v}]/weight_coverage`；`health` 含 `overall_score/tier/tier_label/headline/dimensions[{key,name,score,status,summary,items[{level,title,detail,deduction,key}]}]/weights/flags/observations/disclaimer` |
 | `valuation`（行内） | 估值定投倍数章节/策略的估值信息：`index, index_name, pe_pct, pb_pct, composite`（综合分）, `mult, label`；无对应指数为 `null` |

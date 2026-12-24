@@ -1,6 +1,6 @@
 # 技术架构（ARCHITECTURE）
 
-> 当前版本：v0.13.0（基金详情页：`#/fund/<code>` 子路由、基本信息、完整策略、近一年净值 SVG 与计划/信号/交易）
+> 当前版本：v0.13.1（基金详情页：`#/fund/<code>`、单只基金投资规划、仓位提醒 `position_alert`、触发价一览、净值与 MA20/MA60 均线及买卖触发线）
 > 说明：在 v0.12 组合分析/数据状态/备份/策略 what-if 与前端源拆分基础上，纯前端新增基金详情页并复用 `/api/overview` 与 `/api/nav`；无新增后端接口或数据库表
 > 更新日期：2026-12-24
 > 相关文档：`DATABASE.md`、`API.md`、`DECISIONS.md`、`ARCHITECTURE_REVIEW.md`
