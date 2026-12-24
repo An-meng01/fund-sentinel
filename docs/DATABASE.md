@@ -9,11 +9,11 @@
 
 | 表 | 主键 / 唯一约束 | 用途 | 写入方 |
 |---|---|---|---|
-| `nav` | `PRIMARY KEY (code, date)` | 基金历史正式净值（单位/累计/日涨跌） | `cmd_update` → `upsert_nav` |
-| `index_eva` | `PRIMARY KEY (index_code, date)` | 指数估值每日快照（蛋卷） | `cmd_update` → `upsert_index_eva` |
+| `nav` | `PRIMARY KEY (code, date)` | 基金历史正式净值（单位/累计/日涨跌） | `tasks.run_update` → `upsert_nav` |
+| `index_eva` | `PRIMARY KEY (index_code, date)` | 指数估值每日快照（蛋卷） | `tasks.run_update` → `upsert_index_eva` |
 | `signal` | `id` 自增；`UNIQUE (date, rule_id, fund_code, action)` | 规则引擎触发的信号 | `run_rules` → `add_signal` |
 | `rule_state` | `PRIMARY KEY (rule_id, key)` | 规则冷却期与状态机（如止盈档位） | `run_rules` → `set_state` |
-| `run_log` | `PRIMARY KEY (task, run_date)` | 每次批处理任务的运行摘要 | `cli.cmd_*` / `web.run_task` → `log_run` |
+| `run_log` | `PRIMARY KEY (task, run_date)` | 每次批处理任务的运行摘要 | `tasks.py`（CLI 与 Web 共用）→ `log_run` |
 
 持仓（`shares / cost / platform / in_transit / tracked_index ...`）与规则阈值**不存数据库**，分别来自 `config/funds.yaml` 和 `config/rules.yaml`，由 `backend/config.py` 加载为 `Holding` / dict。这样改配置无需数据库迁移，也避免真实持仓进入可被误提交的 `.db` 之外的第二份文件。
 
@@ -141,7 +141,7 @@ CREATE TABLE IF NOT EXISTS run_log (
 
 | 字段 | 类型 | 口径 |
 |---|---|---|
-| `task` | TEXT | 任务名：`update` / `check` / `daily`（Web 触发的 `run_task` 也会写 `daily`） |
+| `task` | TEXT | 任务名：`update` / `check` / `daily`（Web 触发任务经 `tasks.run_task` 与 CLI 共用同一套 `run_log` 写入） |
 | `run_date` | TEXT | 运行自然日 `YYYY-MM-DD` |
 | `status` | TEXT | `ok`（全部成功）/ `partial`（部分基金失败）/ `failed` |
 | `detail` | TEXT | 摘要，截断至 2000 字符（如 `nav_ok=33 nav_fail=0 eva=63 eva_err=None`） |

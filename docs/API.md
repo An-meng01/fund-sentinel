@@ -1,7 +1,7 @@
 # 接口文档（API）
 
 > 更新日期：2026-12-24
-> 实现位置：`backend/web.py`（HTTP 服务）、`backend/cli.py`（命令行）
+> 实现位置：`backend/web.py`（HTTP 传输）、`backend/dashboard.py`（视图数据与静态快照）、`backend/tasks.py`（任务编排）、`backend/cli.py`（命令行）
 > 适用版本：v0.5
 
 ## 1. HTTP 服务
@@ -12,7 +12,7 @@
 - 默认地址：`http://127.0.0.1:8765/`
 - 仅监听本机回环地址，无鉴权、无 CORS 头（个人本地工具，不对外暴露；不要绑定到 `0.0.0.0` 以外的公网网卡）。
 - 编码：UTF-8；响应头 `Cache-Control: no-store`。
-- 并发：`ThreadingHTTPServer` 处理连接，所有写库任务在进程内由 `_TASK_LOCK` 串行执行。
+- 并发：`ThreadingHTTPServer` 处理连接，所有写库任务在进程内由 `tasks._TASK_LOCK` 串行执行。
 - 通用 JSON 包裹：
   - 成功：`{"ok": true, ...}`
   - 失败：`{"ok": false, "message": "中文错误原因"}`
@@ -91,7 +91,7 @@
 | `platforms[]` | 按平台聚合，按市值降序：`key / label / value / cost / pnl / count` |
 | `categories[]` | 大类配置：当前市值/占比/目标占比/偏离/状态（超配/低配/均衡/未设目标）/盈亏；偏离超过 `thresholds.band`（默认 0.05）才判超配/低配 |
 | `positions[]` | 持仓明细（按估算市值降序）；`market_value` 含 `in_transit`；无净值时 `market_value/pnl/ret` 可能为 `null`；`shares` 为已确认份额，不含在途 |
-| `signals[]` | 当日信号（最新在前，最多 50 条）：规则 ID/中文名、动作码/中文标签、对象（基金或 `大类（大类）`）、完整提示 |
+| `signals[]` | 当日信号（最新在前，最多 50 条）：规则 ID/中文名、动作码/中文标签、对象（基金 `名称（代码）` 或 `大类名称（大类）`）、完整提示；`rule_name / action_label / object` 由 `backend/presenters.py` 统一生成（`take_profit_tN` → `分批止盈（第 N 档）`） |
 | `dca[]` | `valuation_dca.bindings` 中每个指数对应的定投倍数行；无估值时 `pe_pct=null, mult=null, label="暂无估值"`；`proxy=true` 表示代理指数 |
 | `radar[]` | 全部指数估值按 `pe_pct` 升序（最多 500 条用于前端过滤），`is_tracked` 表示与某只持仓的 `tracked_index` 关联 |
 | `thresholds` | `low` / `high` 估值分位阈值、`band` 再平衡偏离带 |
@@ -146,7 +146,7 @@
 
 ## 2. 离线静态快照
 
-`python -m backend dashboard`（或 `daily` / Web 触发任务）会把 `build_dashboard_data(include_nav=True)` 的结果序列化，替换 `frontend/index.html` 中的 `__BOOT_DATA__`，写入 `reports/dashboard.html`：
+`python -m backend dashboard`（或 `daily` / Web 触发任务）会调用 `backend/dashboard.py` 的 `write_dashboard_static`，把 `build_dashboard_data(include_nav=True)` 的结果序列化，替换 `frontend/index.html` 中的 `__BOOT_DATA__`，写入 `reports/dashboard.html`：
 
 - 数据中 `live=false`，额外包含 `nav_series`：`{ "<code>": [{"d": date, "u": unit, "p": daily_pct}, ...] }`，每只基金最近 250 条。
 - 静态快照没有后端进程：页面上的任务按钮不可用（前端依据 `live` 判断）；离线时不会调用 API。

@@ -55,12 +55,12 @@
 
 ### v0.7 技术债清理与测试补齐（优先度最高，改动相关模块时先做）
 
-- [ ] AR-20261224-1：抽取信号展示 helper（动作文案、信号对象），让 `report.py` 与 `web.py` 共用，消除 `take_profit` 文案不一致；补一致性测试
-- [ ] AR-20261224-2：把任务编排收敛到单一模块（如 `backend/tasks.py`），CLI 与 Web 复用；去掉 `web.run_task` 与 `cli.cmd_daily` 的重复流程
+- [x] AR-20261224-1：抽取信号展示 helper `backend/presenters.py`，`report.py` / `dashboard.py` / `notify.py` 共用，统一 `take_profit` 为 `分批止盈（第 N 档）`；补一致性测试（提交 `bca5291`）
+- [x] AR-20261224-2：任务编排收敛到 `backend/tasks.py`，`cli.py` 与 `web.py` 复用；`dashboard.py` 承接看板组装与静态快照（提交 `bca5291`）
 - [ ] AR-20261224-3：补齐 `config` 合并/路径、`db` 幂等、`notify` 关闭与 payload、`fetch` 失败/重试、CLI 参数解析的离线测试
 - [ ] 评估是否需要在 `docs/ARCHITECTURE.md` 与实际代码间加入可自动检查的分层规则（轻量脚本即可，不引入重型工具）
 
-**验收**：`report.py` 与 `web.py` 对同一 `signal` 输出完全一致；流水线仅一处实现；测试数增加且全部离线通过；架构审查记录关闭 AR-1/AR-2。
+**验收**：`report.py` 与 `web.py` 对同一 `signal` 输出完全一致（已达成，`TestWeb.test_signal_presentation_consistent_between_report_and_dashboard`）；流水线仅一处实现（已达成）；测试数 14 → 19 且全部离线通过；架构审查记录已关闭 AR-1/AR-2。
 
 ### v0.8 交易流水导入（替代手改 YAML）
 

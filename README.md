@@ -252,15 +252,18 @@ fund_platform/
 │   ├── CHANGELOG.md           # 开发变更记录
 │   └── HANDOFF.md             # 对话交接文件
 ├── backend/                   # Python 后端包（python -m backend ...）
-│   ├── cli.py                 # 命令行入口与任务编排
+│   ├── cli.py                 # 命令行参数解析与控制台输出
 │   ├── config.py              # YAML 加载 + 默认值合并
 │   ├── db.py                  # SQLite 表结构与读写
 │   ├── calc.py                # 市值/盈亏/配置/回撤/倍数
 │   ├── rules.py               # 五个规则 + 冷却期 + 状态机
 │   ├── radar.py               # 低位指数雷达
+│   ├── presenters.py          # 信号展示唯一事实来源（规则名/动作文案/对象）
 │   ├── report.py              # Markdown 日报
 │   ├── notify.py              # 飞书推送
-│   ├── web.py                 # 本地 Web 看板服务与 JSON 接口
+│   ├── dashboard.py           # 看板视图数据组装、渲染与静态快照
+│   ├── tasks.py               # 任务编排唯一实现（CLI 与 Web 共用）
+│   ├── web.py                 # 本地 Web 服务传输层（Handler/serve）
 │   └── fetch/
 │       ├── eastmoney.py       # 天天基金净值
 │       └── danjuan.py         # 蛋卷指数估值
@@ -275,7 +278,7 @@ fund_platform/
 │   ├── daily.bat              # Windows 每日执行脚本
 │   ├── start_dashboard.bat    # 双击启动 Web 看板
 │   └── register_task.ps1      # 注册任务计划
-├── tests/test_core.py         # 14 个离线单元测试（含 Web 接口）
+├── tests/test_core.py         # 19 个离线单元测试（含 Web 接口、展示一致性与任务编排）
 ├── data/, reports/, logs/     # 运行时生成（均不入库）
 └── README.md
 ```
@@ -285,7 +288,7 @@ fund_platform/
 ## 8. 开发与测试
 
 ```powershell
-python -m unittest discover -s tests -v   # 14 个离线测试，不访问网络（含 Web 接口）
+python -m unittest discover -s tests -v   # 19 个离线测试，不访问网络（含 Web 接口）
 python -m backend daily                   # 端到端跑一遍
 ```
 

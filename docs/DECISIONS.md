@@ -93,3 +93,15 @@
 - **背景**：项目会由不同 AI 会话持续迭代，容易在赶需求时复制代码、混层、留下过时文档。
 - **决策**：在 `docs/ARCHITECTURE_REVIEW.md` 定义触发条件（每个独立功能后、每 10 提交、每 14 天）、分层硬约束、审查清单、P0/P1/P2 分级与去向规则、证据采集命令、审查记录表；首次基线审查发现的 2 个 P1（信号展示重复、流水线双实现）登记到 `TASKS.md`，不阻塞当前功能。
 - **后果**：架构问题可见、可追踪，不会只停留在对话里；审查记录本身也成为交接材料的一部分。执行程度依赖每次任务后按 `AGENTS.md` 更新记忆文件。
+
+## D011 信号展示与任务编排各收敛为单一事实来源
+
+- **状态**：已采纳（2026-12-24，关闭 AR-20261224-1 / AR-20261224-2）
+- **背景**：基线架构审查发现两处典型劣化：`report.py` 与 `web.py` 各自拼接信号动作文案/对象，`take_profit_t1` 已出现两套格式；`cli.py` 的 `cmd_update/check/report/daily` 与 `web.py` 的 `run_task` 各写一遍流水线，日志与消息格式开始分叉。
+- **决策**：
+  - `backend/presenters.py` 作为信号展示唯一事实来源（`rule_name / action_label / signal_object`），`report.py`、`dashboard.py`、`notify.py` 只调用，不允许再保留本地映射表或行内分支。
+  - `backend/tasks.py` 作为任务编排唯一实现（`run_update / run_check / run_report / run_daily / run_task`），返回结构化 dict；`cli.py` 只做参数解析与控制台格式化，Web 层只调用 `run_task`。
+  - 原 `web.py` 的看板数据组装、HTML 渲染与静态快照拆到 `backend/dashboard.py`；`web.py` 只保留 `make_handler / serve` 传输层。
+  - 补 `TestPresenters`、`TestTasks` 与 report/dashboard 同信号文案一致性测试（测试数 14 → 19）。
+- **备选**：只在 `report.py` 保留一份并让 `web.py` import 它（展示层耦合，方向不对）；保留 `cli.cmd_*` 让 `web` 调用 `cli`（CLI 参数解析与 Web 请求生命周期耦合）。
+- **后果**：信号文案与流水线各只有一处定义，修改点清晰；代价是 `tasks.run_check` 返回结构由旧 tuple 改为 dict（内部调用方已全部迁移，无外部契约）。

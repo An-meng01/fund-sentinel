@@ -147,6 +147,7 @@ Select-String -Path backend\*.py -Pattern '^def '
 | 日期 | 触发原因 | 结论 | P0 | P1 | P2 | 记录位置 |
 |---|---|---|---|---:|---:|---|
 | 2026-12-24 | 项目目录与文档体系重构（backend/frontend 分离）后首次基线审查 | 整体健康，存在 2 项 P1 技术债，不阻塞当前功能 | 0 | 2 | 3 | 下方基线记录 + `project-memory/TASKS.md` |
+| 2026-12-24 | P1 技术债整改（AR-20261224-1 / AR-20261224-2）完成后复查 | 两项 P1 已关闭，分层与单一事实来源恢复 | 0 | 0 | 3 | 下方复查记录 |
 
 ### 基线审查 2026-12-24（重构后首次）
 
@@ -208,3 +209,22 @@ Select-String -Path backend\*.py -Pattern '^def '
 - 建议：每次改目录/命令时执行第 5 节第 5 条粗查，避免文档漂移。
 - 去向：已关闭
 ```
+
+### 复查记录 2026-12-24（P1 整改后）
+
+**整改内容**
+
+- 新增 `backend/presenters.py`：`RULE_NAMES`、`ACTION_LABELS`、`rule_name()`、`action_label()`、`signal_object()` 成为信号展示的唯一事实来源；`report.py`、`dashboard.py`（原 `web.py` 的看板组装逻辑）、`notify.py` 全部改为调用它，旧的 `RULE_NAMES` / `ACTION_LABELS` / `_action_label` / `_signal_object` 与行内分支已删除。`take_profit_t*` 统一采用 `分批止盈（第 N 档）`；大类信号对象统一为 `名称（大类）`。
+- 新增 `backend/tasks.py`：`run_update()`、`run_check()`、`run_report()`、`run_daily()`、`run_task()` 统一任务编排；`cli.py` 的 `cmd_update/check/report/daily` 删除，改为调用 `tasks` 并只负责控制台输出；`web.py` 的 `run_task` 删除，HTTP 层改为调用 `tasks.run_task()`；`dashboard.py` 接管原 `web.py` 的 `build_dashboard_data / render_dashboard / write_dashboard_static`，`web.py` 只保留 Handler 与 `serve`。`run_task("daily")` 与 CLI 共用 `run_daily`，`run_log(daily)` detail 统一为 `signals=… report=… push=…`。
+
+**验证证据**
+
+- `python -m unittest discover -s tests -v`：19 个用例全部通过（原 14 + 新增 `TestPresenters` 2 个、`TestTasks` 2 个、信号展示一致性 1 个）。
+- 新增一致性测试：同一 `take_profit_t1` 与 `dca_1.5x` 信号在 `dashboard` 数据与 `report` Markdown 中均为 `分批止盈（第 1 档）` / `定投 1.5x`、对象均为 `宽基C（000001）`。
+- `python -m backend check` / `report` / `dashboard` 正常；实时 `serve` 后 `/api/overview` 返回 `ok=true`、33 只持仓 / 13 条信号，未知任务返回 HTTP 400；无头浏览器加载看板 `consoleErrors: 0`，平台筛选 33 / 27 / 6。验证后已停止服务并确认 8765 端口空闲。
+
+**待办变化**
+
+- AR-20261224-1：已关闭（复查通过）。
+- AR-20261224-2：已关闭（复查通过）。
+- AR-20261224-3（P2）、AR-20261224-4（P2）仍保留在 `project-memory/TASKS.md`。
