@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 from backend.dashboard import build_dashboard_data, render_dashboard  # noqa: E402
 from backend.config import load_config  # noqa: E402
+from backend.strategy import _trigger_plan_text  # noqa: E402
 from test_core import close_dbs, make_env  # noqa: E402
 
 
@@ -104,6 +105,22 @@ class TestFundDetailData(unittest.TestCase):
         self.assertIn("净值回落到 0.9500", plan)
         self.assertIn("还需下跌 5.00%", plan)
         self.assertIn("买入约 100.00 元", plan)
+
+    def test_triggered_plan_text_uses_done_wording(self):
+        sell_above = _trigger_plan_text({
+            "side": "sell", "kind": "nav_above", "threshold_nav": 1.36, "current_nav": 1.367,
+            "distance_pct": -0.0051, "triggered": True, "status": "已触发",
+            "raw_amount_yuan": 300, "amount_yuan": 300,
+        })
+        self.assertIn("净值已站上 1.3600", sell_above)
+        self.assertNotIn("还需下跌", sell_above)
+        sell_below = _trigger_plan_text({
+            "side": "sell", "kind": "nav_below", "threshold_nav": 0.93, "current_nav": 0.9227,
+            "distance_pct": 0.0079, "triggered": True, "status": "已触发",
+            "raw_amount_yuan": 218.18, "amount_yuan": 218.18,
+        })
+        self.assertIn("净值已跌破 0.9300", sell_below)
+        self.assertNotIn("还需上涨", sell_below)
 
 
 if __name__ == "__main__":

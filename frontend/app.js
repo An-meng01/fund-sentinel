@@ -970,7 +970,7 @@
       if (isSell) {
         act = raw > 0 ? `卖出约 <b>${fmtMoney(raw)} 元</b>` : '按计划减仓';
       } else if (t.budget_blocked) {
-        act = `计划买入 <b>${fmtMoney(raw)} 元</b><em class="fd-blocked">当前仓位/预算不足，暂不可执行</em>`;
+        act = `计划买入 <b>${fmtMoney(raw)} 元</b><em class="fd-blocked">当前策略预算不足，暂不可执行</em>`;
       } else if (t.budget_limited) {
         act = `买入 <b>${fmtMoney(amt)} 元</b><em class="fd-blocked">受剩余预算限制（原计划 ${fmtMoney(raw)} 元）</em>`;
       } else {

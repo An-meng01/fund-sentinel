@@ -508,15 +508,24 @@ def _trigger_plan_text(t: dict) -> str:
     raw_amount = float(t.get("raw_amount_yuan") or 0.0)
     amount = float(t.get("amount_yuan") or 0.0)
     dist = _distance_phrase(t.get("distance_pct"))
+    status = str(t.get("status") or "")
+    done = bool(t.get("triggered")) or status.startswith("已")
+    confirming = status.startswith("确认中")
     if kind == "ma_above":
         cond = f"连续{t.get('days') or 3}日站上MA{t.get('ma')}"
         if threshold is not None:
-            cond += f"（当前 {threshold:.4f}" + (f"，{dist}" if dist else "") + "）"
+            cond += f"（当前 {threshold:.4f}" + (f"，{dist}" if dist and not (done or confirming) else "") + "）"
     elif threshold is not None:
         if kind == "nav_below":
-            cond = f"净值回落到 {threshold:.4f}" + (f"（{dist}）" if dist else "")
+            if done:
+                cond = f"净值已跌破 {threshold:.4f}" + (f"（当前 {cur:.4f}）" if cur is not None else "")
+            else:
+                cond = f"净值回落到 {threshold:.4f}" + (f"（{dist}）" if dist else "")
         else:
-            cond = f"净值涨到 {threshold:.4f}" + (f"（{dist}）" if dist else "")
+            if done:
+                cond = f"净值已站上 {threshold:.4f}" + (f"（当前 {cur:.4f}）" if cur is not None else "")
+            else:
+                cond = f"净值涨到 {threshold:.4f}" + (f"（{dist}）" if dist else "")
     else:
         cond = str(t.get("label") or kind or "")
     if side == "sell":
@@ -527,7 +536,7 @@ def _trigger_plan_text(t: dict) -> str:
         else:
             action_txt = "按计划减仓"
     elif t.get("budget_blocked"):
-        action_txt = f"计划买入 {raw_amount:,.2f} 元（当前仓位/预算不足，暂不可执行）"
+        action_txt = f"计划买入 {raw_amount:,.2f} 元（当前策略预算不足，暂不可执行）"
     elif t.get("budget_limited"):
         action_txt = f"买入 {amount:,.2f} 元（受剩余预算限制，原计划 {raw_amount:,.2f} 元）"
     else:
@@ -544,7 +553,7 @@ def _wait_plan_reason(
     group_weight: float,
     max_weight: float,
     over_cap_amount: float,
-    budget_remaining: float,
+    budget_remaining: float | None,
     budget_basis: str,
 ) -> str:
     if triggers:
@@ -557,9 +566,9 @@ def _wait_plan_reason(
     if over_cap:
         lead += (
             f" 当前合并仓位 {group_weight:.2%} 高于计划上限 {max_weight:.2%}"
-            f"（约超出 {over_cap_amount:,.2f} 元），不追加；按上述卖出条件在反弹中分批减至上限内，不在低位机械卖出。"
+            f"（约超出 {over_cap_amount:,.2f} 元）；这是仓位提醒，不阻断本基金自身买卖计划，卖出动作以自身触发条件为准。"
         )
-    elif budget_basis == "cost" and budget_remaining > 0:
+    elif budget_basis == "cost" and budget_remaining is not None and budget_remaining > 0:
         lead += f" 策略预算剩余 {budget_remaining:,.0f} 元。"
     return lead
 
@@ -643,12 +652,17 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
             strategy_budget = round(float(spec["budget_yuan"]), 2)
             budget_used = round(float(p.cost or 0.0), 2)
             budget_basis = "cost"
+            budget_remaining = round(max(0.0, strategy_budget - budget_used), 2)
+            trigger_budget = budget_remaining
         else:
-            strategy_budget = round(max_weight * total, 2)
+            # max_weight 只做仓位提醒，不再作为单只基金的买入预算/硬上限；
+            # 未显式配置 budget_yuan 时，触发金额按配置执行，不设预算阻断。
+            strategy_budget = None
             budget_used = round(float(mk), 2)
-            budget_basis = "market_value"
-        budget_remaining = round(max(0.0, strategy_budget - budget_used), 2)
-        triggers_out = _evaluate_triggers(spec, db, h.code, nav, float(mk), budget_remaining)
+            budget_basis = "none"
+            budget_remaining = None
+            trigger_budget = float("inf")
+        triggers_out = _evaluate_triggers(spec, db, h.code, nav, float(mk), trigger_budget)
         hit_sell = next((t for t in triggers_out if t["side"] == "sell" and t["triggered"] and t["amount_yuan"] > 0), None)
         hit_buy = next((t for t in triggers_out if t["side"] == "buy" and t["triggered"] and t["amount_yuan"] > 0 and not t["budget_blocked"]), None)
         over_cap = group_weight > max_weight + 1e-9 and total > 0 and (role == "active" or spec.get("max_weight") is not None)
@@ -664,11 +678,8 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
                 "text": (
                     f"当前合并仓位 {group_weight:.2%} 高于计划上限 {max_weight:.2%}"
                     f"（超出 {group_weight - max_weight:.2%}，约 {over_cap_amount:,.2f} 元）。"
-                    + (
-                        "这是仓位约束提醒，不等于立即卖出指令；按买卖计划执行，不在低位机械砍仓。"
-                        if role == "active"
-                        else "这是仓位约束提醒；具体减仓动作以本基金当前策略/网格档位为准。"
-                    )
+                    "这是仓位约束提醒，不阻断本基金自身的买卖计划，也不等于立即卖出指令；"
+                    "买卖动作以本基金触发条件为准。"
                 ),
             }
         custom_plan = bool(triggers_out or custom_strategy or spec.get("buy_rule") or spec.get("sell_rule") or spec.get("exit_rule"))
@@ -719,9 +730,10 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
                 reason = f"触发「{hit_sell['label']}」（参考动作：{_trigger_plan_text(hit_sell)}）；卖出约 {amount:,.2f} 元（占总资产 {amount / total:.2%}）。"
             elif hit_buy is not None:
                 action_kind, action, amount = "buy", f"策略买入：{hit_buy['label']}", float(hit_buy["amount_yuan"])
+                budget_note = f"，剩余预算 {budget_remaining:,.2f} 元" if budget_basis == "cost" and budget_remaining is not None else ""
                 reason = (
                     f"触发「{hit_buy['label']}」（参考动作：{_trigger_plan_text(hit_buy)}）；买入 {amount:,.2f} 元"
-                    f"（占总资产 {amount / total:.2%}，剩余预算 {budget_remaining:,.2f} 元）。"
+                    f"（占总资产 {amount / total:.2%}{budget_note}）。"
                 )
             elif dd_250 is not None and dd_250 <= -0.25 and not custom_plan:
                 action_kind, action = "review", "复核逻辑"
@@ -741,14 +753,10 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
             else:
                 action_kind, action = "hold", "季度复核"
                 reason = "主动基金无指数估值可锚定，不网格、不盲目抄底；季度检查相对同类、经理变更与风格漂移，连续 2 季跑输或逻辑破坏→退出。"
-            detail = f"计划上限 {max_weight:.2%}；不按 PE/PB 套估值；剩余预算 {budget_remaining:,.0f} 元。"
+            detail = f"计划上限 {max_weight:.2%}（仅提醒，不阻断买卖）；不按 PE/PB 套估值。" + (f"剩余预算 {budget_remaining:,.0f} 元。" if budget_basis == "cost" and budget_remaining is not None else "按触发金额执行。")
         else:
-            # core_value / grid / gold：有预算走慢网格；无预算时评估自定义触发或保留估值定投
-            if over_cap and role in ("core_value", "grid", "gold"):
-                action_kind, action = "sell", "超上限减仓"
-                amount = over_cap_amount
-                reason = f"同基金合并占比 {group_weight:.2%} 超过策略上限 {max_weight:.2%}；按上限减约 {amount:,.2f} 元（占总资产 {amount / total:.2%}），不是清仓。"
-            elif grid_budget > 0 and nav is not None:
+            # core_value / grid / gold：max_weight 只做提醒；有预算走慢网格，无预算时执行自定义触发或保留估值定投
+            if grid_budget > 0 and nav is not None:
                 state = load_grid_state(db, cfg, h, anchor_ref)
                 a = state.get("anchor")
                 step = float(state.get("step") or grid_step(cfg, h, db))
@@ -806,8 +814,17 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
                         reason = f"触发「{hit_buy['label']}」（参考位 {hit_buy['threshold_nav']}）；买入 {amount:,.2f} 元（占总资产 {amount / total:.2%}）。"
                     detail = f"锚点 P0={anchor['p0']:.4f}（{anchor['date']}）· 步长 {step:.1%} · 网格预算 {grid_budget:,.0f} 元；下跌不重设锚点，满 180 天且回到锚点上方、估值<70%才上移。"
             else:
-                # 无网格预算：核心基金仍给估值定投倍数；有自定义触发则按触发，否则状态说明
-                if role == "core_value" and val and val.get("composite") is not None:
+                # 无网格预算：自定义买卖触发优先；没有触发且未配置触发时，才走核心估值定投默认口径
+                if hit_sell is not None:
+                    action_kind, action, amount = "sell", f"策略卖出：{hit_sell['label']}", float(hit_sell["amount_yuan"])
+                    reason = f"触发「{hit_sell['label']}」（参考位 {hit_sell['threshold_nav']}）；卖出约 {amount:,.2f} 元（占总资产 {amount / total:.2%}）。"
+                    detail = custom_strategy or "按逐只策略触发。"
+                elif hit_buy is not None:
+                    action_kind, action, amount = "buy", f"策略买入：{hit_buy['label']}", float(hit_buy["amount_yuan"])
+                    budget_note = f"，剩余预算 {budget_remaining:,.2f} 元" if budget_basis == "cost" and budget_remaining is not None else ""
+                    reason = f"触发「{hit_buy['label']}」（参考位 {hit_buy['threshold_nav']}）；买入 {amount:,.2f} 元（占总资产 {amount / total:.2%}{budget_note}）。"
+                    detail = custom_strategy or "按逐只策略触发。"
+                elif role == "core_value" and val and val.get("composite") is not None and not triggers_out:
                     mult = val.get("mult") or 1.0
                     if mult != 1.0:
                         action_kind, action = "dca", f"估值定投 {mult:g}x"
@@ -815,17 +832,12 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
                         action_kind, action = "hold", "标准估值定投"
                     reason = f"估值综合分 {val['composite']:.0%}（PE {val['pe_pct']:.0%} / PB {val['pb_pct']:.0%}），当前倍数 {mult:g}x；网格预算为 0，仅保留估值定投/止盈/再平衡。" if val.get("pe_pct") is not None and val.get("pb_pct") is not None else f"估值综合分 {val['composite']:.0%}，当前倍数 {mult:g}x；网格预算为 0。"
                     detail = "核心仓位：估值分位决定定投倍数，不追涨。"
-                elif hit_buy is not None:
-                    action_kind, action, amount = "buy", f"策略买入：{hit_buy['label']}", float(hit_buy["amount_yuan"])
-                    reason = f"触发「{hit_buy['label']}」（参考位 {hit_buy['threshold_nav']}）；买入 {amount:,.2f} 元（占总资产 {amount / total:.2%}，剩余预算 {budget_remaining:,.2f} 元）。"
-                    detail = custom_strategy or "按逐只策略触发。"
-                elif hit_sell is not None:
-                    action_kind, action, amount = "sell", f"策略卖出：{hit_sell['label']}", float(hit_sell["amount_yuan"])
-                    reason = f"触发「{hit_sell['label']}」（参考位 {hit_sell['threshold_nav']}）；卖出约 {amount:,.2f} 元（占总资产 {amount / total:.2%}）。"
-                    detail = custom_strategy or "按逐只策略触发。"
                 elif custom_plan:
                     action_kind, action = "hold", "等待策略触发"
-                    reason = f"当前未触发自定义买卖条件；策略预算 {strategy_budget:,.0f} 元，已占用 {budget_used:,.0f} 元，剩余可投 {budget_remaining:,.0f} 元。"
+                    if budget_basis == "cost" and strategy_budget is not None:
+                        reason = f"当前未触发自定义买卖条件；策略预算 {strategy_budget:,.0f} 元，已占用 {budget_used:,.0f} 元，剩余可投 {(budget_remaining or 0):,.0f} 元。"
+                    else:
+                        reason = "当前未触发自定义买卖条件；本基金不设仓位/预算硬上限，按自身触发金额执行，仓位超限仅提醒。"
                     detail = custom_strategy or "按逐只策略触发。"
                 else:
                     action_kind, action = "pause", "网格暂停"
@@ -838,20 +850,8 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
                 if val.get("mult") not in (None, 1.0):
                     action_kind, action = "dca", f"估值定投 {val['mult']:g}x"
 
-        # 买入金额受同基金合并仓位上限的剩余空间约束（显式配置 max_weight 或主动基金才启用）
-        if action_kind == "buy" and amount > 0 and total > 0 and (role == "active" or spec.get("max_weight") is not None):
-            room_yuan = max(0.0, (max_weight - group_weight) * total)
-            if amount > room_yuan + 0.01:
-                capped = round(room_yuan, 2)
-                if capped < 1.0:
-                    action_kind, action, amount = "hold", "接近仓位上限，暂不买入", 0.0
-                    reason = (
-                        f"策略买入条件已触发，但同基金合并仓位 {group_weight:.2%} 已接近/达到上限 {max_weight:.2%}，"
-                        "本次不建议新增；条件保留，待仓位回落后再评估。"
-                    )
-                else:
-                    reason += f" 受仓位上限约束，本次金额由 {amount:,.2f} 元调整为 {capped:,.2f} 元（合并上限 {max_weight:.2%}）。"
-                    amount = capped
+        # max_weight 只做仓位提醒，不再截断/阻断单只基金自身策略的买入金额；
+        # 组合层仓位纪律仍由 rules.py 的 position_cap 独立提示。
 
         what_if = None
         if total > 0:
@@ -859,11 +859,11 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
             if action_kind == "buy":
                 w_after = weight + delta_w
                 g_after = group_weight + delta_w
-                budget_after = max(0.0, budget_remaining - amount) if budget_basis == "cost" else budget_remaining
+                budget_after = (max(0.0, budget_remaining - amount) if budget_basis == "cost" and budget_remaining is not None else budget_remaining)
             elif action_kind == "sell":
                 w_after = max(0.0, weight - delta_w)
                 g_after = max(0.0, group_weight - delta_w)
-                budget_after = (budget_remaining + amount) if budget_basis == "cost" else budget_remaining
+                budget_after = ((budget_remaining + amount) if budget_basis == "cost" and budget_remaining is not None else budget_remaining)
             else:
                 w_after, g_after, budget_after = weight, group_weight, budget_remaining
             what_if = {
@@ -875,8 +875,8 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
                 "group_weight_after": round(g_after, 6),
                 "max_weight": max_weight,
                 "cap_room_after": round(max_weight - g_after, 6),
-                "budget_remaining_before": round(budget_remaining, 2),
-                "budget_remaining_after": round(budget_after, 2),
+                "budget_remaining_before": round(budget_remaining, 2) if budget_remaining is not None else None,
+                "budget_remaining_after": round(budget_after, 2) if budget_after is not None else None,
                 "will_exceed_cap": bool(g_after > max_weight + 1e-6),
             }
 

@@ -245,7 +245,7 @@ class TestStrategyWhatIf(unittest.TestCase):
         db.upsert_nav([(h["code"], "2026-12-23", 1.0, 1.0, 0.0) for h in holdings])
         return db, load_config(self.tmp)
 
-    def test_buy_capped_by_group_max_weight_and_what_if(self):
+    def test_buy_not_capped_by_group_max_weight_and_what_if(self):
         holdings = [
             {"code": "ACT", "name": "主动优选C", "category": "a_satellite", "shares": 450, "cost": 450},
             {"code": "AC", "name": "主动优选A", "category": "a_satellite", "shares": 20, "cost": 20},
@@ -272,21 +272,19 @@ class TestStrategyWhatIf(unittest.TestCase):
         act = out["ACT"]
         total = snap["total_value"]
         group_before = (450 * 1.06 + 20) / total
-        expected_room = (0.5 - group_before) * total
         self.assertEqual(act["action_kind"], "buy")
-        self.assertAlmostEqual(act["amount_yuan"], round(expected_room, 2), places=2)
-        self.assertLess(act["amount_yuan"], 200)
-        self.assertIn("受仓位上限约束", act["reason"])
+        self.assertAlmostEqual(act["amount_yuan"], 200.0, places=2)
+        self.assertNotIn("受仓位上限约束", act["reason"])
         wi = act["what_if"]
         self.assertTrue(wi["actionable"])
         self.assertAlmostEqual(wi["group_weight_before"], group_before, places=5)
-        self.assertAlmostEqual(wi["group_weight_after"], 0.5, places=4)
-        self.assertLess(wi["cap_room_after"], 0.001)
-        self.assertFalse(wi["will_exceed_cap"])
+        self.assertAlmostEqual(wi["group_weight_after"], group_before + 200.0 / total, places=5)
+        self.assertLess(wi["cap_room_after"], 0.0)
+        self.assertTrue(wi["will_exceed_cap"])
         self.assertAlmostEqual(wi["budget_remaining_before"] - wi["budget_remaining_after"], act["amount_yuan"], places=2)
         self.assertAlmostEqual(wi["weight_after"] - wi["weight_before"], act["amount_yuan"] / total, places=5)
 
-    def test_buy_blocked_when_room_below_one_yuan(self):
+    def test_buy_allowed_when_over_max_weight(self):
         holdings = [
             {"code": "ACT", "name": "主动优选C", "category": "a_satellite", "shares": 450, "cost": 450},
             {"code": "AC", "name": "主动优选A", "category": "a_satellite", "shares": 20, "cost": 20},
@@ -310,10 +308,56 @@ class TestStrategyWhatIf(unittest.TestCase):
         ])
         snap = portfolio_snapshot(db, cfg)
         act = {s["code"]: s for s in build_strategies(db, cfg, snap, today=snap["date"])}["ACT"]
-        self.assertEqual(act["action_kind"], "hold")
-        self.assertIn("接近仓位上限", act["action"])
-        self.assertEqual(act["amount_yuan"], 0.0)
-        self.assertFalse(act["what_if"]["actionable"])
+        self.assertEqual(act["action_kind"], "buy")
+        self.assertAlmostEqual(act["amount_yuan"], 200.0, places=2)
+        self.assertTrue(act["what_if"]["will_exceed_cap"])
+
+    def test_overcap_active_buy_trigger_without_budget_yuan(self):
+        holdings = [
+            {"code": "ACT", "name": "主动优选C", "category": "a_satellite", "shares": 600, "cost": 600},
+            {"code": "BND", "name": "债基A", "category": "bond", "shares": 400, "cost": 400},
+        ]
+        strategy = {
+            "anchor_date": "2026-12-23",
+            "funds": {
+                "BND": {"role": "bond"},
+                "ACT": {"role": "active", "max_weight": 0.5,
+                        "triggers": [{"side": "buy", "kind": "nav_above", "nav": 0.95,
+                                      "amount_yuan": 150, "label": "站上0.95买150"}]},
+            },
+        }
+        db, cfg = self._env(holdings, strategy)
+        snap = portfolio_snapshot(db, cfg)
+        act = {s["code"]: s for s in build_strategies(db, cfg, snap, today=snap["date"])}["ACT"]
+        self.assertEqual(act["action_kind"], "buy")
+        self.assertAlmostEqual(act["amount_yuan"], 150.0, places=2)
+        self.assertFalse(act["triggers"][0]["budget_blocked"])
+        self.assertIsNone(act["strategy_budget_yuan"])
+        self.assertTrue(act["position_alert"]["over_cap"])
+        self.assertTrue(act["what_if"]["will_exceed_cap"])
+        self.assertIsNone(act["what_if"]["budget_remaining_before"])
+
+    def test_overcap_core_value_triggers_not_replaced_by_mechanical_sell(self):
+        holdings = [
+            {"code": "CORE", "name": "核心指数C", "category": "a_core", "shares": 600, "cost": 600},
+            {"code": "BND", "name": "债基A", "category": "bond", "shares": 400, "cost": 400},
+        ]
+        strategy = {
+            "anchor_date": "2026-12-23",
+            "funds": {
+                "BND": {"role": "bond"},
+                "CORE": {"role": "core_value", "max_weight": 0.5, "grid_budget": 0,
+                         "triggers": [{"side": "buy", "kind": "nav_above", "nav": 0.95,
+                                       "amount_yuan": 100, "label": "站上0.95买100"}]},
+            },
+        }
+        db, cfg = self._env(holdings, strategy)
+        snap = portfolio_snapshot(db, cfg)
+        act = {s["code"]: s for s in build_strategies(db, cfg, snap, today=snap["date"])}["CORE"]
+        self.assertEqual(act["action_kind"], "buy")
+        self.assertAlmostEqual(act["amount_yuan"], 100.0, places=2)
+        self.assertTrue(act["position_alert"]["over_cap"])
+        self.assertNotEqual(act["action"], "超上限减仓")
 
     def test_sell_what_if_and_budget_release(self):
         holdings = [
@@ -369,16 +413,17 @@ class TestStrategyWhatIf(unittest.TestCase):
         self.assertEqual(act["amount_yuan"], 0.0)
         self.assertIn("单只基金计划", act["reason"])
         self.assertIn("1.1000", act["reason"])
-        self.assertIn("低位机械卖出", act["reason"])
+        self.assertIn("不阻断本基金自身买卖计划", act["reason"])
         alert = act["position_alert"]
         self.assertTrue(alert["over_cap"])
         self.assertAlmostEqual(alert["trim_amount_yuan"], 100.0, places=2)
         self.assertIn("不等于立即卖出指令", alert["text"])
+        self.assertIn("不阻断本基金自身", alert["text"])
         self.assertIn("还需上涨 10.00%", act["triggers"][0]["plan_text"])
         self.assertIn("卖出约 100.00 元", act["triggers"][0]["plan_text"])
 
 
-class TestGridCap(unittest.TestCase):
+class TestGridCapAlertOnly(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp = Path(self._tmp.name)
@@ -412,29 +457,31 @@ class TestGridCap(unittest.TestCase):
             ("BND", "2026-12-24", 1.0, 1.0, 0.0),
         ])
         cfg = load_config(self.tmp)
-        snap = portfolio_snapshot(db, cfg)
-        self.snap = snap
+        self.snap = portfolio_snapshot(db, cfg)
         run_rules(db, cfg, "2026-12-24")
-        return db, [s for s in db.signals(date="2026-12-24") if s["fund_code"] == "GRID" and s["rule_id"] == "grid"]
+        all_signals = db.signals(date="2026-12-24")
+        grid_signals = [s for s in all_signals if s["fund_code"] == "GRID" and s["rule_id"] == "grid"]
+        cap_signals = [s for s in all_signals if s["fund_code"] == "GRID" and s["rule_id"] == "position_cap"]
+        return db, grid_signals, cap_signals
 
-    def test_spec_max_weight_overrides_global_and_caps_partial_buy(self):
-        db, signals = self._run(max_weight=0.45)
+    def test_grid_buy_not_blocked_or_truncated_by_spec_max_weight(self):
+        db, signals, _ = self._run(max_weight=0.45)
         self.assertEqual(len(signals), 1)
-        # 按当前总市值计算剩余仓位空间；即便全局 position_cap=5% 也不会阻断
-        fam_w = next(p.weight for p in self.snap["positions"] if p.holding.code == "GRID")
-        room = round((0.45 - fam_w) * self.snap["total_value"], 2)
-        self.assertGreater(room, 1.0)
         msg = signals[0]["message"]
-        self.assertIn("受同基金合并上限 45% 约束", msg)
-        self.assertIn(f"本次最多买入 {room:,.2f} 元", msg)
+        self.assertIn("触发第1档买入 200.00 元", msg)
+        self.assertNotIn("受同基金合并上限", msg)
         state = db.get_state("strategy_grid", "GRID")
         self.assertEqual(state["open_levels"], [1])
 
-    def test_no_room_means_no_grid_buy_and_no_ghost_sell(self):
-        db, signals = self._run(max_weight=0.3700)
-        self.assertEqual(signals, [])
+    def test_grid_buy_not_blocked_when_over_global_cap_and_cap_only_alerts(self):
+        db, signals, cap_signals = self._run(max_weight=0.37)
+        self.assertEqual(len(signals), 1)
+        self.assertIn("触发第1档买入 200.00 元", signals[0]["message"])
         state = db.get_state("strategy_grid", "GRID")
-        self.assertEqual(state["open_levels"], [])
+        self.assertEqual(state["open_levels"], [1])
+        self.assertEqual(len(cap_signals), 1)
+        self.assertIn("不等于减仓指令", cap_signals[0]["message"])
+        self.assertIn("不阻断单只基金自身的买卖计划", cap_signals[0]["message"])
 
 
 class TestBackup(unittest.TestCase):

@@ -22,6 +22,7 @@ ACTION_LABELS: dict[str, str] = {
     "position_cap": "仓位上限",
     "grid_rebase": "网格锚点复核更新",
     "active_trim": "超风险上限减仓",
+    "active_cap_alert": "超上限提醒",
     "active_review_drawdown": "回撤复核（不补仓）",
 }
 

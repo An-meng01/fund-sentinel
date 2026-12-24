@@ -85,13 +85,6 @@ def rule_grid(db: Database, cfg: Config, rule: dict, today: str, snap: dict, out
     evas = db.latest_eva_map()
     total = float(snap.get("total_value") or 0.0)
     ref_date = strategy.ref_date(cfg, snap)
-    cap_rule = cfg.rule("position_cap") or {}
-    cap_excl = set(cap_rule.get("exclude_categories") or [])
-    cap_max = float(cap_rule.get("max_weight", 0.08)) if cap_rule else None
-    family_weight: dict[str, float] = {}
-    for q in snap["positions"]:
-        key = strategy.family_key(q.holding.name)
-        family_weight[key] = family_weight.get(key, 0.0) + float(q.weight or 0.0)
     tp_rule = cfg.rule("take_profit") or {}
     tp_cats = set(tp_rule.get("categories") or [])
     tp_excl = {str(x) for x in (tp_rule.get("exclude_codes") or [])}
@@ -106,9 +99,6 @@ def rule_grid(db: Database, cfg: Config, rule: dict, today: str, snap: dict, out
         budget = float(spec.get("grid_budget") or 0.0)
         if budget <= 0:
             continue  # 预算为 0 = 网格暂停，不产生买入信号
-        # 单只显式 max_weight 优先于全局 position_cap 上限
-        spec_max = spec.get("max_weight")
-        eff_cap = float(spec_max) if spec_max is not None else cap_max
         nav_row = db.latest_nav(h.code)
         if nav_row is None or nav_row["unit"] is None:
             continue
@@ -142,45 +132,31 @@ def rule_grid(db: Database, cfg: Config, rule: dict, today: str, snap: dict, out
         last_zone = max(0, min(zone, int(state.get("last_zone") or 0)))
         score = valuation_score(eva)
         valuation_block = role == "core_value" and score is not None and score >= 0.80
-        fam_w = family_weight.get(strategy.family_key(h.name), 0.0)
-        use_cap = eff_cap is not None and (spec_max is not None or h.category not in cap_excl)
-        cap_block = bool(use_cap and fam_w > eff_cap + 1e-9)
-        cap_room_yuan = max(0.0, (eff_cap - fam_w) * total) if (use_cap and total > 0) else None
-        # 组合大类超配只作提示，不再冻结单只基金的网格买入；
-        # 网格买入只受估值、仓位上限与止盈冲突约束。
+        # 仓位上限只由 position_cap 规则单独提醒，不阻断本基金自身网格买入。
         # 同一只基金当天若同时达到止盈阶梯，优先执行止盈，不再叠加网格卖出，避免双重减仓。
         tp_conflict = bool(
             tp_gains and p.ret is not None and h.category in tp_cats and h.code not in tp_excl
             and (p.est_value or 0.0) >= tp_min_mv and p.ret >= min(tp_gains)
         )
 
-        # 跌破新档位且未被超配/估值/仓位上限限制时，才把该档加入待卖集合并提示买入。
+        # 跌破新档位且未被估值/止盈冲突限制时，才把该档加入待卖集合并提示买入。
         # 被拦截的档位不进入 open_levels，避免从未提示买入却出现“反弹卖出”的幽灵信号。
         if zone > last_zone:
-            room_left = cap_room_yuan
             for k in range(last_zone + 1, zone + 1):
                 if k in open_levels:
                     continue
-                if valuation_block or cap_block:
+                if valuation_block:
                     continue
-                if room_left is not None and room_left < 1.0:
-                    continue  # 仓位上限已无剩余空间，不触发新档，避免幽灵卖出
                 lv = levels[k - 1]
                 amt = float(lv["amount_yuan"])
-                cap_note = ""
-                if room_left is not None and amt > room_left + 1e-9:
-                    amt = round(room_left, 2)
-                    cap_note = f"（受同基金合并上限 {eff_cap:.0%} 约束，本次最多买入 {amt:,.2f} 元）"
                 open_levels.add(k)
                 pct_txt = f"（约总资产 {amt / total:.2%}）" if total > 0 else ""
                 msg = (
                     f"「{h.name}」（{h.code}）净值 {nav:.4f} 跌破第{k}档 {lv['nav']:.4f}"
-                    f"（较锚点 P0={anchor:.4f} 回撤 {lv['drop_pct']:.1%}）；触发第{k}档买入 {amt:,.2f} 元{pct_txt}{cap_note}。"
+                    f"（较锚点 P0={anchor:.4f} 回撤 {lv['drop_pct']:.1%}）；触发第{k}档买入 {amt:,.2f} 元{pct_txt}。"
                     f"只买这一档，不一次打光；若后续继续跌破下一档，再按下一档预算执行。"
                 )
                 _emit(db, out, today, rule["id"], h.code, f"grid_buy_l{k}", msg)
-                if room_left is not None:
-                    room_left = max(0.0, room_left - amt)
 
         # 反弹一格卖一格：达到上一格卖出线的未卖档位逐个提示卖出
         for k in sorted(open_levels):
@@ -240,12 +216,14 @@ def rule_active_review(db: Database, cfg: Config, rule: dict, today: str, snap: 
         if _in_cooldown(st, today, cooldown):
             continue
         if over:
-            action = "active_trim"
+            action = "active_cap_alert"
             excess = (gw - max_w) * total
             msg = (
                 f"「{h.name}」（{h.code}）同基金合并占比 {gw:.1%}，超过风险上限 {max_w:.0%}"
-                f"（单只风险预算 {risk_budget:.1%}÷年化波动 {vol:.0%}）。主动基金不补仓：优先减仓约 {excess:,.2f} 元或至少冻结新增资金。" if vol else
-                f"「{h.name}」（{h.code}）同基金合并占比 {gw:.1%}，超过上限 {max_w:.0%}；先减仓约 {excess:,.2f} 元或冻结新增资金。"
+                f"（单只风险预算 {risk_budget:.1%}÷年化波动 {vol:.0%}，约超出 {excess:,.2f} 元）。"
+                "这是仓位提醒，不阻断本基金自身的买卖计划，也不等于减仓指令；买卖动作以该基金触发条件为准。" if vol else
+                f"「{h.name}」（{h.code}）同基金合并占比 {gw:.1%}，超过上限 {max_w:.0%}（约超出 {excess:,.2f} 元）。"
+                "这是仓位提醒，不阻断本基金自身的买卖计划，也不等于减仓指令。"
             )
         else:
             action = "active_review_drawdown"
@@ -383,8 +361,8 @@ def rule_position_cap(db: Database, cfg: Config, rule: dict, today: str, snap: d
         codes = "、".join(f"{x.holding.name}（{x.holding.code}）" for x in g["positions"])
         excess = (g["weight"] - max_w) * total
         msg = (
-            f"{codes} 同基金合并市值 {g['value']:,.2f} 元，占总资产 {g['weight']:.1%}，超过单只/同基金合并上限 {max_w:.0%}。"
-            f"后续新资金不再加仓；若继续下跌也优先补其他低配类别，可分批减仓约 {excess:,.2f} 元，避免单一基金风险集中。"
+            f"{codes} 同基金合并市值 {g['value']:,.2f} 元，占总资产 {g['weight']:.1%}，超过单只/同基金合并上限 {max_w:.0%}（约超出 {excess:,.2f} 元）。"
+            "这是仓位提醒，不阻断单只基金自身的买卖计划，也不等于减仓指令；买卖动作以该基金触发条件为准。"
         )
         if _emit(db, out, today, rule["id"], h.code, "position_cap", msg):
             st["last_fired"] = today
