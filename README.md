@@ -104,7 +104,7 @@ python -m backend dashboard   # 只生成离线快照 reports/dashboard.html（�
    - 估值定投倍数、低位指数雷达（可按「仅持仓相关 ★」筛选）；
 4. 每天 `daily` 跑完后同时刷新 `reports/dashboard.html`，不启动服务也能双击它看离线快照；
 5. 看板只监听本机 `127.0.0.1`，不对外网开放；关掉命令行窗口即停止服务；
-6. 不用 Node、不用 Docker、不用装任何前端依赖——前端是内联在 `fundmon/web/index.html` 里的原生 HTML/CSS/JS，后端是 Python 标准库的 `ThreadingHTTPServer`。
+6. 不用 Node、不用 Docker、不用装任何前端依赖——前端是内联在 `frontend/index.html` 里的原生 HTML/CSS/JS，后端是 Python 标准库的 `ThreadingHTTPServer`。
 
 ### 3.3.2 Markdown 日报包含的章节
 

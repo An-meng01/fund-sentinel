@@ -30,46 +30,46 @@
 
 ### 1.3 GET `/api/overview`
 
-成功响应 `200`：
+成功响应 `200`（以下为**结构示例，数值均为占位，数组为节选**，不代表真实账户）：
 
 ```json
 {
   "ok": true,
   "data": {
     "live": true,
-    "generated_at": "2026-12-24 13:58:38",
-    "dates": {"nav": "2026-12-23", "eva": "2026-12-23", "report": "2026-12-23"},
+    "generated_at": "2026-01-02 21:30:00",
+    "dates": {"nav": "2026-01-02", "eva": "2026-01-02", "report": "2026-01-02"},
     "missing_nav": [],
     "total": {
-      "value": 30524.56, "cost": 33627.66, "pnl": -3103.10, "ret": -0.0923,
-      "count": 33, "signal_count": 13, "in_transit": 2220.0
+      "value": 10000.0, "cost": 10500.0, "pnl": -500.0, "ret": -0.0476,
+      "count": 2, "signal_count": 1, "in_transit": 100.0
     },
     "platforms": [
-      {"key": "alipay", "label": "支付宝", "value": 25327.41, "cost": 28427.67, "pnl": -3100.26, "count": 27},
-      {"key": "tiantian", "label": "天天基金", "value": 5197.15, "cost": 5199.99, "pnl": -2.84, "count": 6}
+      {"key": "alipay", "label": "支付宝", "value": 8000.0, "cost": 8400.0, "pnl": -400.0, "count": 1},
+      {"key": "tiantian", "label": "天天基金", "value": 2000.0, "cost": 2100.0, "pnl": -100.0, "count": 1}
     ],
     "categories": [
-      {"key": "bond", "label": "债券", "value": 15304.99, "weight": 0.501, "target": 0.40,
-       "deviation": 0.101, "status": "超配", "pnl": 0.0}
+      {"key": "bond", "label": "债券", "value": 10000.0, "weight": 1.0, "target": 0.40,
+       "deviation": 0.60, "status": "超配", "pnl": -500.0}
     ],
     "positions": [
-      {"code": "006848", "name": "博时中债5-10农发行A", "category": "bond", "label": "债券",
-       "shares": 0.0, "cost": 2000.0, "unit": 1.166, "nav_date": "2026-12-23", "daily_pct": 0.001,
-       "market_value": 2000.0, "pnl": 0.0, "ret": 0.0, "weight": 0.0655,
-       "platform": "tiantian", "platform_label": "天天基金", "in_transit": 2000.0,
+      {"code": "000001", "name": "示例基金A", "category": "bond", "label": "债券",
+       "shares": 100.0, "cost": 900.0, "unit": 1.0, "nav_date": "2026-01-02", "daily_pct": 0.001,
+       "market_value": 200.0, "pnl": -700.0, "ret": -0.7778, "weight": 0.02,
+       "platform": "tiantian", "platform_label": "天天基金", "in_transit": 100.0,
        "tracked_index": null, "index_proxy": false}
     ],
     "signals": [
       {"rule_id": "rebalance", "rule_name": "大类再平衡", "action": "rebalance_sell",
-       "action_label": "减仓/停止加仓", "date": "2026-12-23", "fund_code": "cat:bond",
+       "action_label": "减仓/停止加仓", "date": "2026-01-02", "fund_code": "cat:bond",
        "object": "债券（大类）", "message": "【债券】当前 ..."}
     ],
     "dca": [
-      {"index": "SH000300", "index_name": "沪深300", "fund_code": "007339", "fund_name": "易方达沪深300ETF联接C",
+      {"index": "SH000300", "index_name": "沪深300", "fund_code": "000001", "fund_name": "示例基金A",
        "proxy": false, "pe_pct": 0.575, "eva_type": "normal", "mult": 1.0, "label": "标准 1.0x"}
     ],
     "radar": [
-      {"index_code": "SZ399975", "name": "证券公司", "pe": 18.0, "pb": 1.4,
+      {"index_code": "TEST001", "name": "示例指数", "pe": 18.0, "pb": 1.4,
        "pe_pct": 0.01, "pb_pct": 0.05, "dividend_yield": 0.02,
        "eva_type": "low", "eva_label": "低估", "is_tracked": false}
     ],
