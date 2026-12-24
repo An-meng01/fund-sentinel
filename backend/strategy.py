@@ -736,6 +736,48 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
                 if val.get("mult") not in (None, 1.0):
                     action_kind, action = "dca", f"估值定投 {val['mult']:g}x"
 
+        # 买入金额受同基金合并仓位上限的剩余空间约束（显式配置 max_weight 或主动基金才启用）
+        if action_kind == "buy" and amount > 0 and total > 0 and (role == "active" or spec.get("max_weight") is not None):
+            room_yuan = max(0.0, (max_weight - group_weight) * total)
+            if amount > room_yuan + 0.01:
+                capped = round(room_yuan, 2)
+                if capped < 1.0:
+                    action_kind, action, amount = "hold", "接近仓位上限，暂不买入", 0.0
+                    reason = (
+                        f"策略买入条件已触发，但同基金合并仓位 {group_weight:.1%} 已接近/达到上限 {max_weight:.0%}，"
+                        "本次不建议新增；条件保留，待仓位回落后再评估。"
+                    )
+                else:
+                    reason += f" 受仓位上限约束，本次金额由 {amount:,.2f} 元调整为 {capped:,.2f} 元（合并上限 {max_weight:.0%}）。"
+                    amount = capped
+
+        what_if = None
+        if total > 0:
+            delta_w = round(amount / total, 6) if (action_kind in ("buy", "sell") and amount > 0) else 0.0
+            if action_kind == "buy":
+                w_after = weight + delta_w
+                g_after = group_weight + delta_w
+                budget_after = max(0.0, budget_remaining - amount) if budget_basis == "cost" else budget_remaining
+            elif action_kind == "sell":
+                w_after = max(0.0, weight - delta_w)
+                g_after = max(0.0, group_weight - delta_w)
+                budget_after = (budget_remaining + amount) if budget_basis == "cost" else budget_remaining
+            else:
+                w_after, g_after, budget_after = weight, group_weight, budget_remaining
+            what_if = {
+                "actionable": action_kind in ("buy", "sell", "dca"),
+                "delta_pct": delta_w,
+                "weight_before": round(weight, 6),
+                "weight_after": round(w_after, 6),
+                "group_weight_before": round(group_weight, 6),
+                "group_weight_after": round(g_after, 6),
+                "max_weight": max_weight,
+                "cap_room_after": round(max_weight - g_after, 6),
+                "budget_remaining_before": round(budget_remaining, 2),
+                "budget_remaining_after": round(budget_after, 2),
+                "will_exceed_cap": bool(g_after > max_weight + 1e-6),
+            }
+
         out.append(
             {
                 "code": h.code,
@@ -764,6 +806,7 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
                 "budget_used_yuan": budget_used,
                 "budget_remaining_yuan": budget_remaining,
                 "budget_basis": budget_basis,
+                "what_if": what_if,
                 "weight": round(weight, 6),
                 "group_weight": round(group_weight, 6),
                 "max_weight": max_weight,

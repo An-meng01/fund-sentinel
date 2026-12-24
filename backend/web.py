@@ -5,7 +5,8 @@
 
 接口：
     GET    /                         单页看板（frontend/index.html，CSS/JS 全部内联）
-    GET    /api/overview             组合快照 / 信号 / 定投倍数 / 定投计划 / 策略建议 / 估值雷达 / 最近操作
+    GET    /api/overview             组合快照 / 信号 / 定投计划 / 策略 / 估值 / 数据状态 / 组合分析与体检
+    GET    /api/backup               创建并下载一份本地备份 zip（含数据库与配置，请勿公开分享）
     GET    /api/nav?code=&days=      某只基金最近 N 个交易日净值
     GET    /api/transactions         最近交易流水
     POST   /api/transactions         记录一笔操作并自动刷新分析
@@ -27,6 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from . import backup as backup_service
 from . import dca, ledger, strategy
 from .config import load_config
 from .dashboard import build_dashboard_data, render_dashboard
@@ -123,6 +125,27 @@ def make_handler(root: Path | str | None = None):
                     self._json({"ok": True, "data": data})
                 except Exception as exc:  # noqa: BLE001
                     self._internal("读取请求失败", exc)
+                return
+            if path == "/api/backup":
+                try:
+                    cfg = load_config(root=root)
+                    result = backup_service.create_backup(cfg)
+                    file_path = Path(result["path"])
+                    body = file_path.read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Content-Disposition", f'attachment; filename="{result["name"]}"')
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("X-Frame-Options", "DENY")
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    if self.command != "HEAD":
+                        self.wfile.write(body)
+                except backup_service.BackupError as exc:
+                    self._json({"ok": False, "message": str(exc)}, 400)
+                except Exception as exc:  # noqa: BLE001
+                    self._internal("创建备份失败", exc)
                 return
             if path == "/api/nav":
                 qs = parse_qs(url.query)

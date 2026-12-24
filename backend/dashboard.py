@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from . import analytics as analytics_service
 from . import dca as dca_service
 from . import strategy as strategy_service
 from .calc import portfolio_snapshot, rebalance_band, valuation_score, valuation_tier
@@ -14,11 +15,16 @@ from .db import Database
 from .ledger import list_transactions
 from .presenters import KNOWN_RULE_IDS, action_label, rule_name, signal_object
 from .radar import EVA_LABELS, build_radar
+from .status import build_data_status
 
 # 前端单页位于仓库根目录的 frontend/，与后端代码物理分离
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 INDEX_FILE = FRONTEND_DIR / "index.html"
+STYLE_FILE = FRONTEND_DIR / "styles.css"
+APP_FILE = FRONTEND_DIR / "app.js"
 BOOT_TOKEN = "__BOOT_DATA__"
+STYLE_TOKEN = "/*__STYLE__*/"
+APP_TOKEN = "/*__APP__*/"
 NAV_POINTS_STATIC = 250
 
 
@@ -123,6 +129,10 @@ def build_dashboard_data(db: Database, cfg: Config, include_nav: bool = False) -
     strategies = strategy_service.build_strategies(db, cfg, snap, today=snap["date"])
     strategy_summary = strategy_service.strategy_summary(strategies)
     dca_plans = dca_service.list_plans(db, cfg)
+    data_status = build_data_status(db, cfg, snap)
+    analytics = analytics_service.build_analytics(
+        db, cfg, snap, strategies=strategies, status=data_status
+    )
 
     radar = build_radar(db, cfg, top_n=500)
     radar_out = [
@@ -167,6 +177,8 @@ def build_dashboard_data(db: Database, cfg: Config, include_nav: bool = False) -
         "dca_plans": dca_plans,
         "strategies": strategies,
         "strategy_summary": strategy_summary,
+        "data_status": data_status,
+        "analytics": analytics,
         "radar": radar_out,
         "thresholds": {
             "low": low_pct,
@@ -191,8 +203,17 @@ def build_dashboard_data(db: Database, cfg: Config, include_nav: bool = False) -
 # HTML 渲染
 # --------------------------------------------------------------------------- #
 def render_dashboard(boot: dict) -> str:
+    """把 boot 数据、样式与脚本内联成单个 HTML（实时页与离线快照共用）。"""
     html = INDEX_FILE.read_text(encoding="utf-8")
-    payload = json.dumps(boot, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+    if STYLE_TOKEN in html:
+        css = STYLE_FILE.read_text(encoding="utf-8")
+        html = html.replace(STYLE_TOKEN, css.replace("</style", "<\\/style"))
+    if APP_TOKEN in html:
+        js = APP_FILE.read_text(encoding="utf-8").replace("</script", "<\\/script")
+        html = html.replace(APP_TOKEN, js)
+    payload = json.dumps(boot, ensure_ascii=False, separators=(",", ":"))
+    # 防止数据中的 </script> 提前闭合脚本块
+    payload = payload.replace("</", "<\\/")
     return html.replace(BOOT_TOKEN, payload)
 
 

@@ -10,6 +10,8 @@
   daily    update → dca → check → report → push（每日定时任务用这个）
   serve    启动本地 Web 看板（默认 http://127.0.0.1:8765/ 并自动打开浏览器）
   dashboard 生成离线静态看板 reports/dashboard.html（双击可看）
+  backup   备份数据库与本地配置到 backups/fund-sentinel-*.zip
+  restore  校验并恢复备份（会覆盖本地数据库/配置，需 --yes）
   status   查看数据库与配置概况
 
 本模块只负责参数解析、日志初始化和控制台输出；任务流水线在 tasks.py，
@@ -90,6 +92,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--port", type=int, default=8765, help="端口（默认 8765）")
     sp.add_argument("--no-open", action="store_true", help="启动后不自动打开浏览器")
     sub.add_parser("dashboard", help="只生成离线静态看板 reports/dashboard.html")
+    sp = sub.add_parser("backup", help="备份数据库与本地配置（zip，带 manifest 校验）")
+    sp.add_argument("--out", default=None, help="输出路径（默认 backups/fund-sentinel-时间戳.zip）")
+    sp = sub.add_parser("restore", help="校验并恢复备份（覆盖当前数据库/配置）")
+    sp.add_argument("archive", help="备份 zip 路径")
+    sp.add_argument("--yes", action="store_true", help="确认覆盖当前数据库与配置（恢复前仍会自动创建 pre-restore 备份）")
     sub.add_parser("daily", help="update → dca → check → report → push")
     sub.add_parser("status", help="查看数据库与配置概况")
     return p
@@ -107,6 +114,34 @@ def main(argv: list[str] | None = None) -> int:
         except OSError as exc:
             print(f"看板启动失败：{exc}（端口 {args.port} 可能被占用，可用 --port 8766 换一个端口）")
             return 1
+        return 0
+    if args.cmd == "backup":
+        from . import backup as backup_service
+
+        try:
+            res = backup_service.create_backup(cfg, output=args.out)
+        except backup_service.BackupError as exc:
+            print(f"备份失败：{exc}")
+            return 1
+        stats = res["manifest"]["stats"]
+        print(f"备份已创建：{res['path']}（{res['size'] / 1024:.1f} KB；净值 {stats.get('nav', 0)} 条 / 流水 {stats.get('txn', 0)} 条 / 定投计划 {stats.get('dca_plan', 0)} 个）")
+        print("提示：备份包含个人持仓与策略配置，请勿提交或公开分享。")
+        return 0
+    if args.cmd == "restore":
+        from . import backup as backup_service
+
+        if not args.yes:
+            print("恢复会覆盖当前数据库与配置。确认请追加 --yes（恢复前仍会自动创建 pre-restore 备份）。")
+            return 2
+        try:
+            res = backup_service.restore_backup(args.archive, cfg)
+        except backup_service.BackupError as exc:
+            print(f"恢复失败：{exc}")
+            return 1
+        print(f"恢复完成：{res['archive']} → {', '.join(res['restored'])}")
+        if res.get("pre_backup"):
+            print(f"恢复前状态已自动备份：{res['pre_backup']}")
+        print("请重新运行看板或刷新页面；若备份来自旧版本，数据库会在下次启动时自动迁移。")
         return 0
     with Database(cfg.db_path) as db:
         cmd = args.cmd
