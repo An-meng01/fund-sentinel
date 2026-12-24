@@ -42,11 +42,11 @@ def valuation_multiplier(rules: list[dict], pe_pct: float | None) -> float | Non
 
 
 def drawdown_from_high(nav_rows: list, lookback: int) -> tuple[float | None, float | None, float | None]:
-    """返回 (回撤, 区间高点, 最新净值)。nav_rows 为按日期升序的 rows（含 unit）。"""
+    """返回 (回撤, 区间高点, 最新净值)。nav_rows 为按日期升序的 rows（含 unit）；lookback 为回看的交易日数（含最新日）。"""
     clean = [r for r in nav_rows if r["unit"] is not None]
     if not clean:
         return None, None, None
-    window = clean[-(lookback + 1):] if lookback > 0 else clean
+    window = clean[-lookback:] if lookback > 0 else clean
     latest = window[-1]["unit"]
     high = max(r["unit"] for r in window)
     if not high:

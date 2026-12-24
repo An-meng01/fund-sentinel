@@ -174,7 +174,7 @@ def rule_drawdown_buy(db: Database, cfg: Config, rule: dict, today: str, snap: d
         pct = eva["pe_pct"] if eva else None
         if require_index and pct is None:
             continue
-        rows = db.nav_history(h.code, limit=lookback + 1)
+        rows = db.nav_history(h.code, limit=lookback)
         dd, high, latest = drawdown_from_high(rows, lookback)
         if dd is None or dd > threshold:
             continue
