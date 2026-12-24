@@ -3,6 +3,40 @@
 > 格式参考 Keep a Changelog；按版本倒序记录。提交哈希以 `git log` 为准。
 > 更新日期：2026-12-24
 
+## [v0.8] — 2026-12-24 — 交易流水 / 今日操作录入（手工 MVP）
+
+### Added
+
+- **交易账本**：`backend/ledger.py`（`KINDS / KIND_LABELS / LedgerError / HoldingState`、`replay`、`effective_holdings`、`add_transaction`、`list_transactions`、`void_transaction`）；支持加仓/买入、在途确认、止盈/卖出、现金分红、红利再投；移动加权平均成本、在途先计成本后转份额、卖出已实现盈亏、撤销软删除与级联校验。
+- **数据库**：`txn` 表（流水、备注、`voided/voided_at` 软删除）与 `(code, date)` 索引；`Database` 增加 `insert_txn / txns / void_txn / remove_txn`。
+- **HTTP API**：`GET /api/transactions?limit=`、`POST /api/transactions`、`DELETE /api/transactions/<id>`；`GET /api/overview` 新增最近 30 条 `transactions`；`web.py` 新增 `_read_json` 请求体校验；业务错误返回 400。
+- **任务联动**：`tasks.apply_transaction / void_transaction` 在 `_TASK_LOCK` 内完成写入/撤销后自动执行 `run_check → run_report → write_dashboard_static`（不联网抓净值），返回结构化刷新结果与中文消息。
+- **日报**：新增「二、最近操作记录」章节（最近 10 笔），原章节顺延；成本口径说明更新为移动加权平均。
+- **看板**：实时模式主列顶部新增「今日操作」卡片（基金/操作类型/日期/金额/份额/确认净值/备注 + 动态份额与在途提示 + 校验 + 保存按钮）与「最近操作记录」表（在途标记、已实现盈亏、撤销确认）；保存/撤销后自动刷新总览与持仓；KPI「累计净投入」改为「持仓成本」；净值走势刷新时保留当前选中基金；离线快照隐藏交易录入与任务按钮。
+- **测试**：`tests/test_core.py` 新增 `TestLedger` 3 个（全类型会计口径与快照/看板/日报联动、18 类非法输入、撤销级联保护）与 `TestWeb.test_transaction_http_flow` 1 个（GET/POST/DELETE 与 overview 联动、400 错误）；总用例 19 → 23。
+- **文档**：同步 `API.md`、`DATABASE.md`、`ARCHITECTURE.md`、`PRODUCT.md`、`ROADMAP.md`、`ARCHITECTURE_REVIEW.md`、`README.md`；`DECISIONS.md` 新增 D012（交易账本口径），`ARCHITECTURE_REVIEW.md` 追加 v0.8 功能完成复查（0 P0 / 0 P1，前端 1,442 行接近阈值继续监控）。
+
+### Fixed
+
+- 账本预校验原使用 `id=0` 导致新流水排在已有同日流水之前，已修正为 `max(id)+1` 再重放。
+- 卖出份额校验容差由 `1e-4` 收紧到 `1e-6`，避免 `100.0001 > 100` 被误判为全卖接受。
+- `calc.total_ret` 仅在 `total_cost > 0` 时计算，避免现金分红使成本为负时收益率方向失真。
+
+### Commits
+
+- `53e6d74` feat(ledger): 新增交易流水账本与今日操作录入；保存后自动重算持仓并刷新规则/日报/看板
+- `59f03ca` docs: 同步 v0.8 交易账本/交易接口/D012 决策与产品路线图
+- 本记忆同步提交见 `git log`
+
+### Verified
+
+- `python -m unittest discover -s tests -v`：23 个用例全部通过（约 3–4 秒，离线）。
+- 临时隔离库（`--root` 指向 workspace 临时目录）+ `served` 实时看板 + `shot.py` 无头浏览器端到端：买入确认 120/100 → 在途 100 → 在途确认 50/50 → 分红 10 → 红利再投 5 → 逐笔撤销；KPI 总市值 184.20 → 293.20 → 393.20 → 184.20 正确回到基线；超卖校验提示 400 文案；`consoleErrors: 0`。
+- 离线静态快照：`ledgerDisplay=none`、`actionsDisplay=none`、`staticNote=flex`，0 控制台报错。
+- 真实库 `data/fundmon.db` 未写入任何测试流水；验证结束后临时目录已删除、8765 端口空闲（并清理了上一轮遗留的旧 `python -m backend serve` 进程）。
+
+---
+
 ## [v0.7] — 2026-12-24 — P1 技术债清理：展示与编排单一事实来源
 
 ### Changed
