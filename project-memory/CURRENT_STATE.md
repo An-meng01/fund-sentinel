@@ -1,7 +1,7 @@
 # 当前项目状态（CURRENT_STATE）
 
 > 最后更新：2026-12-24
-> 对应最新提交：v0.10 昨日买入自动确认 + 申购费率 + 顶部多展示页（见 `git log --oneline -5` 的本轮 `feat / docs / memory` 提交链）；上一版为 v0.9 定投计划 + 逐只策略（`53c0b80` → `fcf7bfd` → `9e1071c`）。
+> 对应最新提交：v0.10.1 技术审计修复（交易/状态一致性、隐私、配置与 Web 加固，48 个离线测试）；上一版为 v0.10 自动确认 + 费率 + 顶部多展示页。
 > 维护要求：每次任务完成后更新本节状态、验证结果与最新提交。
 
 ## 1. 项目基本信息
@@ -14,12 +14,12 @@
 | Git 用户 | `An-meng01` / 邮箱见 git config |
 | Python | Python 3.13.16（要求 ≥ 3.10） |
 | 唯一第三方依赖 | `PyYAML>=6.0` |
-| 版本号 | `backend/__init__.py: __version__ = "0.1.0"`（文档按 v0.8 迭代描述，尚未改包版本号） |
+| 版本号 | `backend/__init__.py: __version__ = "0.10.1"`；`pyproject.toml` 动态读取该值（单一来源） |
 | 入口命令 | `python -m backend <command>`（`pip install -e .` 后另有 `fundmon` 控制台脚本） |
 | 前端入口 | `frontend/index.html`（`backend/dashboard.py` 读取渲染，`backend/web.py` 提供 HTTP 服务） |
 | 后端目录 | `backend/`（原 `fundmon/` 已整体迁移，旧目录已不存在） |
 | 运行数据 | `data/fundmon.db`、`logs/`、`reports/`（均 `.gitignore`） |
-| 真实持仓配置 | `config/funds.yaml`（`.gitignore`，未入库；模板 `config/funds.example.yaml`） |
+| 真实持仓配置 | `config/funds.yaml`（`.gitignore`，未入库；`config/funds.example.yaml` 已在 v0.10.1 替换为 5 只虚构示例，与真实代码零重叠） |
 | 真实策略配置 | `config/strategy.yaml`（`.gitignore`，含个人逐只角色与网格预算，未入库；模板 `config/strategy.example.yaml`） |
 
 ## 2. 当前数据状态（2026-12-24 本地库）
@@ -136,3 +136,10 @@ v0.6 重构后验证记录（同一数据基线，2026-12-24）：
 - 禁止 `git add -f config/funds.yaml` 或 `config/strategy.yaml`；提交前 `git status` 确认无 `config/funds.yaml`、`config/strategy.yaml`、`data/*.db`、`logs/`、`reports/`（交易流水位于本地 `txn` 表，定投计划位于 `dca_plan/dca_exec`，同样绝不提交）。
 - 随仓库提交的 `docs/` 与 `project-memory/` 不得写入个人账户金额、成本、盈亏、平台金额、具体持仓份额/成本及个人真实交易流水；只记录结构、日期、只数、流程与不敏感的汇总状态。个人数字留在本地配置/数据库/日报中。
 - 示例、测试、截图不得使用真实持仓金额；如需举例使用占位数字。
+
+## 7. v0.10.1 技术审计修复记录（2026-12-24）
+
+- 审计文件 `TECHNICAL_AUDIT.md` 已按用户要求处理后删除；采纳 P0/P1 与低风险 P2 加固，暂缓“建议/执行/成交三态分离、结构化信号全量重算、规则仲裁层、前端拆分”。
+- 关键修复：网格仅在实际发出买入后记录 `open_levels`（无幽灵卖出），策略同档不重复喊买；DCA 写流水与 `dca_exec` 同事务 + `source_ref` 唯一索引；手动确认后原买入 `pending` 清除；未知历史基金零期初重放；`drawdown_buy` 归档清理与展示过滤、账本变化 `superseded` 重建；状态/配置校验；解析器/雷达/Web/KPI 转义加固。
+- 回归测试 37 → 48 全部通过；`compileall`、前端 `node --check` 通过；真实 `load_config()`（33 持仓/6 规则）通过；示例配置 5 只虚构代码与真实 0 重叠。
+- 新增技术债/保留项：`rule_state` 无 `state_version`、规则提示即推进状态未改为用户确认后推进、信号仍是事件快照、前端仍为 2,085 行单文件、旧 Git 历史可能保留原真实模板需用户自行决定是否清理。

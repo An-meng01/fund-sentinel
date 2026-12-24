@@ -3,6 +3,28 @@
 > 格式参考 Keep a Changelog；按版本倒序记录。提交哈希以 `git log` 为准。
 > 更新日期：2026-12-24
 
+## [v0.10.1] — 2026-12-24 — 技术审计修复
+
+### Fixed
+
+- **隐私**：`config/funds.example.yaml` 替换为 5 只虚构示例（900001–900005），与真实持仓代码零重叠；旧 Git 历史清理留待用户决定。
+- **网格状态机**：`rule_grid` 仅在未被超配/估值 ≥80%/仓位上限拦截且实际发出买入后加入 `open_levels`，不再对未买档位发幽灵卖出；同日止盈触发优先于网格卖出；策略卡片读取 `last_zone/open_levels`，同一档不再每日重复喊买。
+- **定投原子性**：`Database.transaction()` + `txn(source, source_ref)` 唯一索引；`apply_due_plans` 将写流水与 `dca_exec` 同事务提交，崩溃回滚后重跑只写一笔。
+- **手动确认**：`_resolve_pending_buys` 维护每笔买入剩余在途，手动确认覆盖后原买入 `pending` 更新（全额确认 → False）。
+- **历史与移除持仓**：未知代码流水以零期初重放；`drawdown_buy` 旧信号归档、旧状态清理；报告/看板/推送按已知规则过滤；账本/撤销后先将当日旧信号 `superseded` 再重算。
+- **规则口径**：估值定投冷却键改为 `(指数, 基金)`；主动基金风险上限按 A/C 合并；消息文案不再声称自动修改定投计划；估值定投“本月”改为“本次参考”。
+- **校验与加固**：`load_config` 增加类型/枚举/重复代码/未知字段校验；网格与止盈状态读取清洗夹紧；蛋卷股息率固定百分数量纲与跨年日期回退；东财多行/`equityReturn="--"` 容错；雷达缺失值输出 `—`；Web 限制 1MB/JSON Content-Type/Origin 校验/通用 500/非本机警告；KPI 副标题转义。
+- **工程化**：SQLite WAL/busy_timeout/foreign_keys、`schema_migrations`、部分新表 CHECK/外键；`pyproject.toml` 动态读取 `backend.__version__`（0.10.1）；CLI `serve` 不再提前持有 DB 连接。
+
+### Tests
+
+- 新增 11 个审计回归用例（网格幽灵卖出、策略不重复买、DCA 回滚幂等、移除持仓、状态清洗、蛋卷跨年/股息率、东财多行/脏涨跌幅、雷达缺失、配置校验、旧信号归档、superseded）；离线测试 37 → 48 全部通过；前端 `node --check` 与 `compileall` 通过。
+- 同步 `docs/{ARCHITECTURE,ARCHITECTURE_REVIEW,DECISIONS(D017),DATABASE,PRODUCT,API,ROADMAP}.md`、`README.md` 与 `project-memory/`；按要求删除临时审查文件 `TECHNICAL_AUDIT.md`。
+
+### 保留后续
+
+- 建议/执行/成交三态分离、结构化信号每次重算、完整规则仲裁层、前端拆分 `app.css/app.js` 与仓库内前端自动化测试。
+
 ## [v0.10] — 2026-12-24 — 昨日买入自动确认 + 申购费率 + 顶部多展示页
 
 ### Added
