@@ -2,7 +2,7 @@
 
 > 一个跑在你自己电脑上的轻量基金监控助手：每天自动拉取持仓基金净值与指数估值，按你预设的规则算出「今天该不该投、投多少、该不该止盈」，生成一份 Markdown 日报，可选推送到飞书。
 
-- **不接支付宝、不碰你的账户和钱**：本工具只读公开数据（天天基金净值、蛋卷指数估值），所有买入/卖出都需要你自己在支付宝里手动操作。
+- **不接支付宝/天天基金、不碰你的账户和钱**：本工具只读公开数据（天天基金净值、蛋卷指数估值），所有买入/卖出都需要你自己在支付宝或天天基金里手动操作。
 - **不依赖重型框架**：纯 Python 3.10+，唯一第三方依赖是 `PyYAML`，数据存本地 SQLite，不需要 Docker、不需要数据库服务。
 - **规则透明可改**：所有买卖规则都写在 `config/rules.yaml` 里，你可以自己改阈值，而不是被黑箱模型牵着走。
 
@@ -18,7 +18,7 @@
 |---|---|---|
 | [Euzohn/ZFundPilot](https://github.com/Euzohn/ZFundPilot) | 功能最全（FastAPI + SQLite + React + 估值/信号/回测），MIT | 栈偏重，需要 Docker / Node 构建，依赖 `akshare`、韭圈儿数据源；本机 Docker daemon 不可用，且维护成本高 |
 | [tuzaizi8/asset-allocation-management](https://github.com/tuzaizi8/asset-allocation-management) | 资产配置与再平衡的思路清晰 | 偏配置管理，缺少"指数分位 → 定投倍数"与信号推送 |
-| [MrDujing/FundCombination](https://github.com/MrDujing/FundCombination) | 组合/持仓分析完整 | 体量较大，与个人 27 只持仓的轻量场景不匹配 |
+| [MrDujing/FundCombination](https://github.com/MrDujing/FundCombination) | 组合/持仓分析完整 | 体量较大，与个人 30 余只持仓的轻量场景不匹配 |
 | [MoonlitFlee/fund-smart-dca-monitor](https://github.com/MoonlitFlee/fund-smart-dca-monitor) | 智能定投监控、有回测意识 | 作者自己的回测结论是"花哨定投未必跑赢普通定投"，提醒我们规则要少而稳；功能较单一 |
 | [cindylui479-create/valuation-monitor](https://github.com/cindylui479-create/valuation-monitor) | 指数估值监控、低位提醒 | 仅估值监控，没有持仓成本、止盈、再平衡 |
 
@@ -65,8 +65,11 @@ copy config\funds.example.yaml config\funds.yaml
 
 然后编辑 `config/funds.yaml`：
 
-- `holdings[].shares`：你持有的份额（支付宝 → 基金 → 持有 → 份额）
+- `holdings[].shares`：你持有的份额（支付宝 → 基金 → 持有 → 份额；天天基金同理）
 - `holdings[].cost`：累计**净投入**成本 = 累计买入 − 累计卖出 − 现金分红（不是支付宝显示的"持仓成本价×份额"，两者口径可能差手续费）
+- `holdings[].platform`：持有平台，默认 `alipay`（显示为「支付宝」）；另一可选值 `tiantian`（显示为「天天基金」）。显示名称可在 `platform_labels` 里增改
+- `holdings[].in_transit`：已扣款但尚未确认份额的在途金额（默认 0）。在途金额计入市值和平台/大类占比，但不随净值波动；有在途时份额只填已确认部分
+- `holdings[].note`：备注（可选），用于记录「份额反推」「等待确认」等口径说明，不参与计算
 - `category`：`bond` / `a_core` / `a_satellite` / `overseas` / `gold` 五类之一
 - `tracked_index`：关联的蛋卷指数代码（用于估值定投、回撤加仓），没有就写 `null`
 - `index_proxy: true`：表示用相近指数做代理（例如用"创业板"近似"科创创业50"），信号里会注明
@@ -78,7 +81,7 @@ copy config\funds.example.yaml config\funds.yaml
 
 ```powershell
 python -m fundmon status      # 看配置、数据库、最新净值日期
-python -m fundmon update      # 抓取 27 只基金净值 + 全市场指数估值（约 30 秒）
+python -m fundmon update      # 抓取全部持仓基金净值 + 全市场指数估值（约 40 秒）
 python -m fundmon check       # 跑规则，把今天的信号写入数据库
 python -m fundmon report      # 生成 reports/daily-YYYY-MM-DD.md
 python -m fundmon radar       # 打印 PE 分位最低的 12 个指数
@@ -96,7 +99,7 @@ python -m fundmon dashboard   # 只生成离线快照 reports/dashboard.html（�
    - 顶部 5 个指标：总市值、累计净投入、浮动盈亏、今日信号数、低估指数数；
    - 资产配置 vs 目标：环形图 + 每类占比条（竖线是目标位）+ 超配/低配/均衡标签；
    - 今日信号：按规则着色，逐条显示对象、动作和完整提示语；
-   - 持仓明细：支持按名称/代码搜索，点击「市值 / 盈亏 / 收益率 / 占比」表头排序；
+   - 持仓明细：支持按平台（全部 / 支付宝 / 天天基金）筛选、按名称/代码搜索，点击「市值 / 盈亏 / 收益率 / 占比」表头排序；每条持仓带平台标签，有在途金额的显示「在途 X」；
    - 净值走势：下拉切换基金，3月/6月/1年/全部区间，鼠标悬停看某一天净值与涨跌；
    - 估值定投倍数、低位指数雷达（可按「仅持仓相关 ★」筛选）；
 4. 每天 `daily` 跑完后同时刷新 `reports/dashboard.html`，不启动服务也能双击它看离线快照；
@@ -105,11 +108,11 @@ python -m fundmon dashboard   # 只生成离线快照 reports/dashboard.html（�
 
 ### 3.3.2 Markdown 日报包含的章节
 
-1. 账户概览（总市值、累计净投入、浮盈亏、收益率、最好/最差基金）
+1. 账户概览（总市值、累计净投入、浮盈亏、收益率、平台分布、在途金额、最好/最差基金）
 2. 今日信号（规则、对象、动作、具体提示语）
 3. 资产配置 vs 目标（各类市值、占比、偏离、超配/低配/均衡）
 4. 估值定投倍数（6 个绑定指数的 PE 分位、蛋卷状态、定投倍数、主定投基金）
-5. 持仓明细（按市值降序，含份额、净值、日涨跌、市值、成本、盈亏、收益率、占比）
+5. 持仓明细（按市值降序，含平台、份额、净值、日涨跌、市值、成本、盈亏、收益率、占比）
 6. 指数估值低位雷达（全市场 PE 分位 < 阈值，★ 标出与持仓相关的）
 7. 规则与口径说明 + 免责声明
 
@@ -216,9 +219,10 @@ notify:
 |---|---|---|
 | 基金历史净值、日涨跌 | 天天基金 `https://fund.eastmoney.com/pingzhongdata/{code}.js` | 公开页面脚本；`Data_netWorthTrend`（单位净值、`equityReturn` 为百分数，入库时 ÷100）、`Data_ACWorthTrend`（累计净值） |
 | 指数 PE/PB/分位/股息率/估值状态 | 蛋卷基金 `https://danjuanfunds.com/djapi/index_eva/dj` | 公开 JSON，需 UA；只提供**当前快照**，无历史序列；分位按蛋卷口径（近若干年 PE/PB 历史百分位，0~1） |
-| 持仓份额与成本 | 用户从支付宝《基金资产证明》《基金交易明细》整理后手工写入 `config/funds.yaml` | 本工具不连接支付宝 |
+| 持仓份额与成本 | 用户从支付宝《基金资产证明》《基金交易明细》、天天基金持仓页整理后手工写入 `config/funds.yaml` | 本工具不连接支付宝或天天基金账户 |
 
-**盈亏口径**：`市值 = 份额 × 最新单位净值`；`浮动盈亏 = 市值 − cost`；`cost = 累计买入 − 累计卖出 − 现金分红`。不含赎回费、个税；QDII 净值 T+1，报告中会显示各自的净值日期。
+**盈亏口径**：`市值 = 份额 × 最新单位净值 + 在途金额`；`浮动盈亏 = 市值 − cost`；`cost = 累计买入 − 累计卖出 − 现金分红`。在途金额是已扣款未确认份额的钱，计入市值与占比，但不随净值涨跌。不含赎回费、个税；QDII 净值 T+1，报告中会显示各自的净值日期。
+**天天基金口径说明**：若从持仓截图整理，`cost = 资产 − 持仓收益`，已确认份额 `shares = (资产 − 在途) ÷ 最新净值`；新买入尚未确认份额时先记为 `in_transit`，确认后再更新 `shares` 并把 `in_transit` 减回 0。按份额反推时可能有小数位四舍五入，与截图金额相差几分钱属正常。
 
 **已知限制**：
 
@@ -282,7 +286,8 @@ SQLite 表：`nav`（净值）、`index_eva`（估值快照）、`signal`（信�
 - [ ] v0.3 交易流水导入（CSV/支付宝账单）自动更新份额与成本，替代手改 YAML
 - [ ] v0.3 周报/月报汇总、加仓预算分配器（给定每月新增金额，按规则自动拆到各基金）
 - [x] v0.4 本地 Web 看板（原生 HTML/CSS/JS + Python 内置 HTTP 服务，含离线静态快照，不引入重后端）
-- [ ] v0.5 前端增强：交易记录录入、预算分配可视化、历史报告在线浏览
+- [x] v0.5 多平台持仓与在途金额：`platform`（支付宝 / 天天基金）筛选与分组统计，`in_transit` 计入市值但不随净值波动
+- [ ] v0.6 前端增强：交易记录录入、预算分配可视化、历史报告在线浏览
 
 ---
 
