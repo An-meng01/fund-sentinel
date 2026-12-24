@@ -1,7 +1,7 @@
 # 当前项目状态（CURRENT_STATE）
 
 > 最后更新：2026-12-24
-> 对应最新版本：v0.11.0 逐只策略 2.0（逐只画像/规则文本、自定义触发、预算与仓位上限；大类超配不再冻结单只策略，51 个离线测试）；上一版为 v0.10.1 技术审计修复。
+> 对应最新版本：v0.12.0 组合分析/体检 + 数据状态 + 备份恢复 + 策略 what-if/仓位上限约束 + 前端源拆分与分析页（69 个离线测试）；上一版为 v0.11.0 逐只策略 2.0，再前为 v0.10.1 技术审计修复。
 > 维护要求：每次任务完成后更新本节状态、验证结果与最新提交。
 
 ## 1. 项目基本信息
@@ -14,11 +14,11 @@
 | Git 用户 | `An-meng01` / 邮箱见 git config |
 | Python | Python 3.13.16（要求 ≥ 3.10） |
 | 唯一第三方依赖 | `PyYAML>=6.0` |
-| 版本号 | `backend/__init__.py: __version__ = "0.11.0"`；`pyproject.toml` 动态读取该值（单一来源） |
+| 版本号 | `backend/__init__.py: __version__ = "0.12.0"`；`pyproject.toml` 动态读取该值（单一来源） |
 | 入口命令 | `python -m backend <command>`（`pip install -e .` 后另有 `fundmon` 控制台脚本） |
-| 前端入口 | `frontend/index.html`（`backend/dashboard.py` 读取渲染，`backend/web.py` 提供 HTTP 服务） |
+| 前端入口 | `frontend/index.html` + `styles.css` + `app.js`（`backend/dashboard.py` 渲染时内联为单文件；`backend/web.py` 提供 HTTP 服务） |
 | 后端目录 | `backend/`（原 `fundmon/` 已整体迁移，旧目录已不存在） |
-| 运行数据 | `data/fundmon.db`、`logs/`、`reports/`（均 `.gitignore`） |
+| 运行数据 | `data/fundmon.db`、`logs/`、`reports/`、`backups/`（均 `.gitignore`，含个人数据） |
 | 真实持仓配置 | `config/funds.yaml`（`.gitignore`，未入库；`config/funds.example.yaml` 已在 v0.10.1 替换为 5 只虚构示例，与真实代码零重叠） |
 | 真实策略配置 | `config/strategy.yaml`（`.gitignore`，含个人逐只角色、画像/规则、预算/上限与 `triggers`，未入库；模板 `config/strategy.example.yaml` 已同步新字段） |
 
@@ -42,10 +42,10 @@
 
 当前真实策略只读快照（2026-12-24，真实库未写入）：33 只基金均有逐只策略建议，动作分布为 `sell 3 / dca 4 / review 10 / pause 6 / hold 10 / buy 0`；其中 3 只触发“同基金合并超上限减仓”，自定义触发全部处于等待/观察状态；3 只限购 QDII 为 `dca_limited` 且无网格；主动基金不网格。具体金额/预算只在本地面板查看，不写入仓库文档。
 
-## 3. 架构与文档现状（v0.11.0 逐只策略 2.0 完成）
+## 3. 架构与文档现状（v0.12.0 组合分析/数据状态/备份/前端分析页完成）
 
 - `AGENTS.md`：用户提供的完整项目开发规范 + 本项目文档/目录地图。
-- `docs/`：`PRODUCT.md`、`ARCHITECTURE.md`、`DATABASE.md`、`API.md`、`DECISIONS.md`（D001–D018：D012 交易账本、D013 逐只策略与慢网格、D014 定投计划、D015 自动确认与费率、D016 顶部多展示页、D017 技术审计修复、D018 逐只策略 2.0）、`ROADMAP.md`（v0.11.0 已完成，回测顺延 v0.12、资金规划顺延 v0.13）、`ARCHITECTURE_REVIEW.md`（含 v0.10 复查）。
+- `docs/`：`PRODUCT.md`、`ARCHITECTURE.md`、`DATABASE.md`、`API.md`、`DECISIONS.md`（D001–D019：D012 交易账本、D013 逐只策略与慢网格、D014 定投计划、D015 自动确认与费率、D016 顶部多展示页、D017 技术审计修复、D018 逐只策略 2.0、D019 ZFundPilot 借鉴与 v0.12 取舍）、`ROADMAP.md`（v0.12.0 已完成，回测顺延 v0.13、资金规划顺延 v0.14）、`ARCHITECTURE_REVIEW.md`（含 v0.10 复查）。
 - `project-memory/`：本文件、`TASKS.md`、`CHANGELOG.md`、`HANDOFF.md`。
 - 代码结构（v0.9 新增策略与定投两个领域模块，v0.11 扩展策略引擎）：
   - `backend/ledger.py`：交易账本唯一实现（流水重放、有效持仓、移动加权成本、在途、已实现盈亏、校验、软删除撤销）；v0.10 新增 `_resolve_pending_buys / _resolved_replay`：昨日及更早未确认买入按申请日或下一交易日首个有效净值动态确认份额，手动确认优先且不重复计，支持外扣法 `fee_rate`。
@@ -58,26 +58,38 @@
   - `backend/dashboard.py`：看板数据组装新增 `dca_plans / strategies / strategy_summary`，静态快照仍全内嵌。
   - `backend/tasks.py`：任务编排唯一实现（`TASKS` 增加 `dca`，daily = update→dca→check→report→push；新增定投增改停与重设锚点任务封装）。
   - `backend/web.py` 只保留 HTTP 传输层，新增 `/api/dca-plans` GET/POST/PATCH/DELETE 与 `/api/strategy/reset-anchor`；`cli.py` 新增 `dca` 子命令。
-  - 前端 `frontend/index.html`（2,117 行）：顶部吸顶标签导航（总览 / 持仓 / 策略 / 交易 / 定投）+ hash 路由 + 数量徽标 + 键盘与移动端支持；卡片按 `data-page` 分组显隐，交易/定投页全宽，切回总览重绘净值 canvas；策略卡展示预算/已用/剩余、触发条件 chip（买/卖、参考位、金额、状态、预算限制）与可展开的完整规则文本；离线快照隐藏交易/定投标签。
-- 代码目录：`backend/`（20 个 .py，含 `fetch/`）、`frontend/index.html`（2,117 行，0 外部 URL）、`tests/test_core.py`（51 个用例）、`scripts/`、`config/`。
+  - 前端 `frontend/`（v0.12 拆分）：`index.html` 骨架 + `styles.css` + `app.js`，`dashboard.render_dashboard` 内联替换 `/*__STYLE__*/` 与 `/*__APP__*/`，离线快照仍为单文件；顶部吸顶标签导航六页（总览 / 分析 / 持仓 / 策略 / 交易 / 定投）+ hash 路由 + 数量徽标 + 键盘与移动端支持；分析页含组合体检、收益与风险回溯 canvas（6m/1y/3y + 悬停）、集中度与配置观察、数据状态与备份；跨页顶部 `#dataStatusBar`；策略卡展示预算、触发 chip、`what_if` 与可展开规则；离线快照隐藏写入口、交易/定投标签与备份按钮。
+  - `backend/analytics.py`：`xirr / build_concentration / build_account_summary / build_health / build_analytics`，只用标准库；当前持仓权重每日再平衡模拟曲线（剔除在途、覆盖率 ≥80%、120 点采样）、6m/1y/3y 指标、集中度/A+C 合并、账本 XIRR（不足 30 天不硬算）、四维体检。
+  - `backend/status.py`：`build_data_status`，净值/估值/任务/报告/待确认/备份状态，输出 `overall/items/issues`，纯只读。
+  - `backend/backup.py`：`create_backup / inspect_backup / restore_backup`，SQLite 一致性快照 + 配置 zip + sha256 manifest；恢复前校验并自动 `pre-restore` 备份、原子替换；CLI `backup / restore` 与 `GET /api/backup`。
+  - `backend/strategy.py` / `rules.py`：v0.12 策略买入受同基金合并 `max_weight` 剩余空间约束（空间 <1 元转持有说明），逐只输出 `what_if`；`rule_grid` 逐只 `max_weight` 优先于全局 `position_cap`，按剩余空间部分买入，无空间不建档不产生幽灵卖出。
+- 代码目录：`backend/`（23 个 .py，含 `fetch/`，新增 `analytics.py / status.py / backup.py`）、`frontend/{index.html,styles.css,app.js}`（0 外部 URL）、`tests/test_core.py`（51 例）+ `tests/test_v012.py`（18 例，共 69 例）、`scripts/`、`config/`。
 - 计划任务 `FundSentinel`：每天 21:20 执行 `E:\fund_platform\scripts\daily.bat`（`python -m backend daily`，无需重新注册）。
 - 桌面快捷方式 `基金哨兵看板.lnk` → `scripts/start_dashboard.bat`（`python -m backend serve`）。
-- 当前无常驻看板服务进程（验证后已停止并确认 8765 空闲）。
+- 看板本地服务：以实际运行状态为准（`python -m backend serve --no-open`，端口 8765）；v0.12 代码生效需要重启服务。
 
 ## 4. 运行与验证命令
 
 ```powershell
 Set-Location E:\fund_platform
-python -m unittest discover -s tests -v    # 51 个离线测试
+python -m unittest discover -s tests -v    # 69 个离线测试
 python -m backend status                   # 配置/数据库/持仓概况
 python -m backend update                   # 抓净值 + 估值（约 40 秒，需外网）
 python -m backend check                    # 跑规则
 python -m backend report                   # 生成日报
 python -m backend dashboard                # 生成 reports/dashboard.html
+python -m backend backup                   # 备份数据库+本地配置到 backups/（含个人数据）
+python -m backend restore <zip> --yes      # 校验并恢复（自动 pre-restore 备份）
 python -m backend serve                    # 本地看板 127.0.0.1:8765
 ```
 
-本轮 v0.11.0 实际验证（2026-12-24）：
+本轮 v0.12.0 实际验证（2026-12-24）：
+- `python -m unittest discover -s tests -q`：69 个用例全部通过（51 旧 + 18 新，约 9 秒）；新增 `tests/test_v012.py` 覆盖 XIRR、回溯指标与曲线、集中度及 A/C 合并、四维体检、数据状态 fresh/stale、dashboard boot、策略 what-if/仓位上限截断/不足 1 元转持有/卖出回补、网格逐只 `max_weight` 优先与部分买入/无空间不建档、备份创建/校验/篡改/路径穿越/符号链接/格式错误/临时环境恢复演练。
+- `python -m compileall -q backend tests` 通过；`node --check frontend/app.js` 通过；`render_dashboard` 内联后 HTML 约 258KB，无未替换占位符。
+- 真实数据只读 `build_dashboard_data` / `render_dashboard` + `shot.py` 无头浏览器：分析页切换/周期切换/卡片显隐正常，`consoleErrors: 0`、`markupIntegrity PASS`；数据状态 `overall=ok`（净值 12-23、估值 12-23、最近更新 12-24、待确认若干、备份按本地实际）；真实数据 3 年回溯累计 +33.91%、年化 +10.24%、波动 10.30%、最大回撤 −15.81%（2026-06-30→2026-11-25）、夏普 0.85；卡玛 0.65；持仓收益率约 −9%；账本 1 天 XIRR 不计算并说明；top1 19.33%、top5 47.66%、HHI 0.0726、有效持仓 13.8；同基金 A/C（014086/014087）合并；体检 94 分（配置 84 / 风险 96 / 流动性 100 / 纪律 100）；33 只策略均有 `what_if`；3 条卖出为同基金合并超上限减仓。
+- 临时目录备份恢复演练通过（不碰真实库）；真实库未恢复、未写入测试流水；真实本地备份在 `backups/` 创建（已忽略，含个人数据，不提交）。
+
+本轮 v0.11.0 验证记录（2026-12-24）：
 - `python -m unittest discover -s tests -q`：51 个用例全部通过（离线，约 6 秒）；新增 3 个用例覆盖自定义 `nav_above` 触发/预算/大类超配不冻结、`nav_below` 次日不重复、网格不被大类超配阻断、非法 trigger 校验；`python -m compileall -q backend tests` 通过；前端内联脚本提取后 `node --check` 通过。
 - 真实配置 `load_config()` 与只读 `build_strategies`：33 只基金均成功生成；动作分布 `sell 3 / dca 4 / review 10 / pause 6 / hold 10 / buy 0`；超上限减仓 3 只，自定义触发均处于等待/观察状态；真实库未写入、真实策略文件未入库。
 - 临时离线看板快照 + `shot.py` 无头浏览器：`consoleErrors: 0`、`markupIntegrity PASS`，33 个策略卡 `details` 规则详情渲染、预算/已用/剩余文案正常；临时预览文件已删除。
@@ -124,8 +136,9 @@ v0.6 重构后验证记录（同一数据基线，2026-12-24）：
 | AR-20261224-1 | P1 | 信号动作文案/对象描述在 `backend/report.py` 与 `backend/web.py` 重复，`take_profit_t1` 文案已出现两套 | 已关闭（2026-12-24，`presenters.py`，复查通过） |
 | AR-20261224-2 | P1 | `daily` 等任务流水线在 `backend/cli.py` 与 `backend/web.py` 各实现一遍 | 已关闭（2026-12-24，`tasks.py`，复查通过） |
 | AR-20261224-3 | P2 | 测试覆盖空白：config 合并/路径、db 幂等细节、notify、fetch 失败重试、CLI 参数（交易账本/自动确认/费率/HTTP 交易流程已补 8 个用例） | 待补充其余细项 |
-| AR-20261224-4 | P2 | `frontend/index.html` 单文件 2,085 行，已超过 1,500 行阈值（v0.10 新增顶部多页导航、费率与自动确认交互） | 下一轮优先拆分并先写 ADR |
+| AR-20261224-4 | P2 | `frontend/index.html` 单文件超 1,500 行阈值 | 已关闭（2026-12-24，v0.12 拆为 `index.html + styles.css + app.js`，渲染时内联保留单文件离线快照，D019） |
 | AR-20261224-5 | P2 | 旧命令/路径文档漂移 | 已关闭 |
+| AR-20261224-6 | P3 | 组合回溯为“当前持仓权重模拟”而非实际历史账户收益；XIRR 记录不足 30 天为空；备份恢复只有 CLI 没有网页恢复按钮 | 已明示口径与 UI 说明，后续按需扩展 |
 
 其他已知限制：蛋卷无历史分位序列；部分长尾指数/NASDAQ 等主动或海外基金无对应估值指数（`tracked_index: null`）；分红导致单位净值台阶可能触发回撤误报；数据源为非官方公开接口，存在改版/限流风险；交易流水目前为**手工表单 MVP**（CSV/截图批量导入与真实脱敏流水回放尚未实现）；`config/funds.yaml` 仍作为期初持仓基线，账本不直接改写它；现金分红使成本为负时 `total_ret` 置空而不强行计算；定投自动执行写入在途买入，下一交易日净值入库后由账本自动确认（手动确认可覆盖），遇到节假日/周末跳过不自动顺延；周/月计划如果当天非交易日会跳过；网格自动复核依赖 `rule_state.strategy_grid`，首次生成锚点可能被真实库写入；个人真实交易流水、真实策略预算属于隐私数据，只存本地，不得提交或写进文档/记忆。
 
@@ -140,7 +153,7 @@ v0.6 重构后验证记录（同一数据基线，2026-12-24）：
 
 ## 7. 隐私红线（每次提交前必查）
 
-- 禁止 `git add -f config/funds.yaml` 或 `config/strategy.yaml`；提交前 `git status` 确认无 `config/funds.yaml`、`config/strategy.yaml`、`data/*.db`、`logs/`、`reports/`（交易流水位于本地 `txn` 表，定投计划位于 `dca_plan/dca_exec`，同样绝不提交）。
+- 禁止 `git add -f config/funds.yaml` 或 `config/strategy.yaml`；提交前 `git status` 确认无 `config/funds.yaml`、`config/strategy.yaml`、`data/*.db`、`data/*.db-wal`、`data/*.db-shm`、`logs/`、`reports/`、`backups/`、`*.zip`（交易流水位于本地 `txn` 表，定投计划位于 `dca_plan/dca_exec`，备份 zip 含全部个人数据，同样绝不提交）。
 - 随仓库提交的 `docs/` 与 `project-memory/` 不得写入个人账户金额、成本、盈亏、平台金额、具体持仓份额/成本及个人真实交易流水；只记录结构、日期、只数、流程与不敏感的汇总状态。个人数字留在本地配置/数据库/日报中。
 - 示例、测试、截图不得使用真实持仓金额；如需举例使用占位数字。
 

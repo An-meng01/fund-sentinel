@@ -3,6 +3,31 @@
 > 格式参考 Keep a Changelog；按版本倒序记录。提交哈希以 `git log` 为准。
 > 更新日期：2026-12-24
 
+## [v0.12.0] — 2026-12-24 — 组合分析/体检 + 数据状态 + 备份恢复 + 策略 what-if + 前端源拆分与分析页
+
+### Added
+
+- **组合分析 `backend/analytics.py`**（纯标准库）：`xirr` 二分法（账本记录不足 30 天返回空并说明）；`build_analytics` 以当前持仓权重构建每日再平衡模拟曲线（剔除在途现金、净值覆盖率 ≥80% 起算、缺失日沿用前值、最多 120 点采样、至少 20 个交易日），输出 6m/1y/3y 的区间收益、年化、波动率、最大回撤（含峰谷日期）、夏普（无风险 1.5%）、卡玛；`build_account_summary`；`build_concentration`（top1/top5/HHI/有效持仓数/碎片仓；同基金 A/C 合并；平台分布；大类 vs 目标）；`build_health` 规则化四维体检（配置 30% / 风险 30% / 流动性 20% / 纪律与数据 20%，目标偏离只进 observations 不扣分不冻结）。
+- **数据状态 `backend/status.py`**：`build_data_status` 纯只读汇总净值/估值新鲜度、最近任务、报告、待确认买入笔数、备份情况，输出 `overall（ok/warn/stale/empty）/items/issues`。
+- **备份与恢复 `backend/backup.py`**：`create_backup` 生成 zip（`manifest.json` + SQLite 一致性快照 `data/fundmon.db` + `config/{funds,strategy,rules,settings}.yaml`；manifest 含格式/版本/时间/label、文件大小与 sha256、各表计数）；`inspect_backup` 校验路径穿越/符号链接/体积/清单外文件/校验和/`PRAGMA integrity_check`/必要表；`restore_backup` 恢复前自动创建 `pre-restore` 备份并通过临时文件 + `os.replace` 原子替换 DB/配置。CLI 新增 `backup [--out]`、`restore archive --yes`；Web 新增 `GET /api/backup`（仅实时模式，离线快照隐藏按钮）。
+- **策略 what-if 与仓位上限**：`strategy.py` 买入金额受同基金合并 `max_weight` 剩余空间约束（显式 `max_weight` 或 active 启用；空间不足 1 元改为持有并保留条件），每只输出 `what_if`（`actionable / delta_pct / weight_before|after / group_weight_before|after / max_weight / cap_room_after / budget_remaining_before|after / will_exceed_cap`）；`rules.rule_grid` 逐只 `spec.max_weight` 优先于全局 `position_cap`，按剩余空间部分买入并说明“受同基金合并上限 X% 约束”，空间不足 1 元不加入 `open_levels`、不产生幽灵卖出。
+- **前端分析页与源拆分**：`frontend/index.html` 拆出 `frontend/styles.css` 与 `frontend/app.js`，`dashboard.render_dashboard` 渲染时内联（离线快照仍是单文件）；顶部导航新增「分析」（`#/analysis`），跨页 `#dataStatusBar`；四张分析卡：组合体检（总分环+四维可展开依据）、收益与风险（账户摘要、6 指标、6m/1y/3y 切换、canvas 悬停提示）、集中度与配置观察、数据状态与备份；策略卡新增 `.strat-whatif` 展示执行后单只/合并权重、上限余量与预算剩余。
+- **测试与文档**：新增 `tests/test_v012.py` 18 例（总 51 → 69）；`docs/DECISIONS.md` 新增 D019；同步 `README.md`、`docs/{PRODUCT,ARCHITECTURE,API,ROADMAP}.md` 与四件套。
+
+### Changed
+
+- **版本**：`backend/__init__.py` `0.11.0 → 0.12.0`；`dashboard.py` boot 注入 `data_status` 与 `analytics`。
+- **路线图**：v0.12.0 完成；原计划的历史回测顺延 v0.13，资金规划顺延 v0.14，并补充分析增强项。
+- **`.gitignore`**：新增 `backups/`、`data/*.db-wal`、`data/*.db-shm`。
+- **借鉴 ZFundPilot 取舍**：借鉴 XIRR 二分、回撤/波动/集中度、四维体检、数据状态、备份校验恢复、what-if 可解释；不照搬 pandas/numpy 重依赖、AI 自动交易、伪基准、把短期收益当组合质量分。
+
+### Verified
+
+- `python -m unittest discover -s tests -q`：69 个用例全部通过（离线，约 9 秒）；`python -m compileall -q backend tests` 通过；`node --check frontend/app.js` 通过。
+- 真实数据只读渲染约 258KB；3 年回溯累计 +33.91%、年化 +10.24%、波动 10.30%、最大回撤 −15.81%（2026-06-30→2026-11-25）、夏普 0.85、卡玛 0.65；6 个月 −12.18%；持仓收益率约 −9%；账本 1 天 XIRR 不计算并说明；top1 19.33%、top5 47.66%、有效持仓约 13.8、16 只碎片仓；识别 014086/014087 同基金 A/C；体检 94 分（配置 84 / 风险 96 / 流动性 100 / 纪律 100）；数据状态 `overall=ok`；33 只策略均有 `what_if`，卖出 3 条为同基金合并超上限减仓。
+- 无头 Chrome（`shot.py` CLI CDP）实测分析页切页/周期/悬停正常，`consoleErrors: 0`、`markupIntegrity PASS`；离线快照隐藏写入口与备份按钮。
+- 临时目录恢复演练、篡改/路径穿越/符号链接/格式错误/缺 DB 校验均通过；真实库未恢复，真实备份仅存本地 ignored `backups/`。
+
 ## [v0.11.0] — 2026-12-24 — 逐只策略 2.0
 
 ### Added
