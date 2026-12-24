@@ -17,3 +17,6 @@ fundmon = "fundmon.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["fundmon*"]
+
+[tool.setuptools.package-data]
+fundmon = ["web/*.html"]

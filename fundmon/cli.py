@@ -7,6 +7,8 @@
   radar    打印全市场指数 PE 分位从低到高的低位雷达（--low 只看低估，--top N）
   push     推送到飞书（需在 config/settings.yaml 中启用并填 webhook）
   daily    update → check → report → push（每日定时任务用这个）
+  serve    启动本地 Web 看板（默认 http://127.0.0.1:8765/ 并自动打开浏览器）
+  dashboard 生成离线静态看板 reports/dashboard.html（双击可看）
   status   查看数据库与配置概况
 """
 from __future__ import annotations
@@ -125,6 +127,13 @@ def cmd_daily(db: Database, cfg) -> int:
         log.info("  [%s] %s %s", s["rule_id"], s["fund_code"], s["action"])
     path = cmd_report(db, cfg)
     log.info("report 已生成：%s", path)
+    try:
+        from .web import write_dashboard_static
+
+        dpath = write_dashboard_static(db, cfg)
+        log.info("dashboard 静态快照已生成：%s", dpath)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("dashboard 快照生成失败：%s", exc)
     status, detail = do_push(db, cfg, today)
     log.info("push：%s（%s）", status, detail)
     db.log_run("daily", datetime.now().strftime("%Y-%m-%d"), "ok" if not u["fail_funds"] else "partial", f"signals={len(new)} report={path.name} push={status}")
@@ -145,8 +154,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("radar", help="打印低位指数雷达")
     sp.add_argument("--top", type=int, default=None, help="显示条数")
     sp.add_argument("--low", action="store_true", help="只显示低于低估阈值的指数（最多 20 条）")
-    sp = sub.add_parser("push", help="推送到飞书")
-    sp.add_argument("--date", default=None)
+    pe = sub.add_parser("push", help="推送到飞书")
+    pe.add_argument("--date", default=None)
+    sp = sub.add_parser("serve", help="启动本地 Web 看板（自动打开浏览器）")
+    sp.add_argument("--host", default="127.0.0.1", help="监听地址（默认 127.0.0.1，仅本机可访问）")
+    sp.add_argument("--port", type=int, default=8765, help="端口（默认 8765）")
+    sp.add_argument("--no-open", action="store_true", help="启动后不自动打开浏览器")
+    sub.add_parser("dashboard", help="只生成离线静态看板 reports/dashboard.html")
     sub.add_parser("daily", help="update → check → report → push")
     sub.add_parser("status", help="查看数据库与配置概况")
     return p
@@ -184,6 +198,21 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if status in ("sent", "skipped") else 1
         if cmd == "daily":
             return cmd_daily(db, cfg)
+        if cmd == "serve":
+            from .web import serve
+
+            try:
+                serve(root=args.root, host=args.host, port=args.port, open_browser=not args.no_open)
+            except OSError as exc:
+                print(f"看板启动失败：{exc}（端口 {args.port} 可能被占用，可用 --port 8766 换一个端口）")
+                return 1
+            return 0
+        if cmd == "dashboard":
+            from .web import write_dashboard_static
+
+            path = write_dashboard_static(db, cfg)
+            print(f"静态看板已生成：{path}")
+            return 0
         if cmd == "status":
             print(cmd_status(db, cfg))
             return 0
