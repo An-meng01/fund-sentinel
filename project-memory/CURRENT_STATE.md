@@ -1,7 +1,7 @@
 # 当前项目状态（CURRENT_STATE）
 
 > 最后更新：2026-12-24
-> 对应最新提交：v0.9 定投计划自动写入 + 逐只投资策略（`53c0b80` 代码/测试 → `fcf7bfd` 文档 → `9e1071c` 记忆；后续仅修正本行提交号）；上一版为 v0.8 交易流水 MVP（`53e6d74` → `59f03ca` → memory 提交）。
+> 对应最新提交：v0.10 昨日买入自动确认 + 申购费率 + 顶部多展示页（见 `git log --oneline -5` 的本轮 `feat / docs / memory` 提交链）；上一版为 v0.9 定投计划 + 逐只策略（`53c0b80` → `fcf7bfd` → `9e1071c`）。
 > 维护要求：每次任务完成后更新本节状态、验证结果与最新提交。
 
 ## 1. 项目基本信息
@@ -35,20 +35,21 @@
 | 累计信号 | 13 条（最新信号日 2026-12-23；真实库尚未用新规则重跑，现有记录来自旧 5 规则，用户下次 `update + check` / `daily` 后按新日期生成新信号） |
 | 总市值 / 成本 / 浮盈亏 | 本地 `python -m backend status` 查看（不入库） |
 | 在途金额 | 存在若干笔在途（计入市值但不随净值波动，金额本地查看） |
-| 交易流水 `txn` | 0 条（v0.8 新表；期初持仓仍来自本地 `config/funds.yaml`，尚未代用户录入真实交易） |
+| 交易流水 `txn` | 6 条有效流水（12-23 四笔买入按昨日净值自动确认，12-24 两笔买入保持在途；`txn` 已幂等新增 `fee_rate` 列，历史行未改写；明细金额/份额不入库） |
 | 定投计划 `dca_plan` / `dca_exec` | 0 条（v0.9 新表；用户尚未填写纳指/标普每日最大额度，系统未替用户编造计划） |
 
 大类占比（本机 2026-12-24 快照）：债券明显超配、A股卫星超配、海外QDII 在目标带内略低配、A股宽基低配、黄金低配；`category_targets` 仍为 40/20/8/22/10 草案，未改（具体数值见本地日报）。
 
 当前真实策略只读快照（2026-12-24，真实库未写入）：33 只基金均有逐只策略建议，动作分布为 `sell 2 / dca 5 / review 10 / pause 11 / hold 5`；其中 3 只限购 QDII 均为 `dca_limited` 且无网格。具体金额只在本地面板查看，不写入仓库文档。
 
-## 3. 架构与文档现状（v0.9 定投计划 + 逐只策略完成）
+## 3. 架构与文档现状（v0.10 自动确认 + 费率 + 顶部多展示页完成）
 
 - `AGENTS.md`：用户提供的完整项目开发规范 + 本项目文档/目录地图。
-- `docs/`：`PRODUCT.md`、`ARCHITECTURE.md`、`DATABASE.md`、`API.md`、`DECISIONS.md`（D001–D014：D012 交易账本、D013 逐只策略与慢网格、D014 定投计划）、`ROADMAP.md`（v0.9 已勾选，回测顺延 v0.10）、`ARCHITECTURE_REVIEW.md`（含 v0.9 复查）。
+- `docs/`：`PRODUCT.md`、`ARCHITECTURE.md`、`DATABASE.md`、`API.md`、`DECISIONS.md`（D001–D016：D012 交易账本、D013 逐只策略与慢网格、D014 定投计划、D015 自动确认与费率、D016 顶部多展示页）、`ROADMAP.md`（v0.10 已勾选，回测顺延 v0.11）、`ARCHITECTURE_REVIEW.md`（含 v0.10 复查）。
 - `project-memory/`：本文件、`TASKS.md`、`CHANGELOG.md`、`HANDOFF.md`。
 - 代码结构（v0.9 新增策略与定投两个领域模块）：
-  - `backend/ledger.py`：交易账本唯一实现（流水重放、有效持仓、移动加权成本、在途、已实现盈亏、校验、软删除撤销）。
+  - `backend/ledger.py`：交易账本唯一实现（流水重放、有效持仓、移动加权成本、在途、已实现盈亏、校验、软删除撤销）；v0.10 新增 `_resolve_pending_buys / _resolved_replay`：昨日及更早未确认买入按申请日或下一交易日首个有效净值动态确认份额，手动确认优先且不重复计，支持外扣法 `fee_rate`。
+  - `backend/db.py`：`_migrate()` 幂等为 `txn` 补 `fee_rate` 列；新增 `nav_on_or_after(code, date, end)`。
   - `backend/dca.py`：定投计划领域模块（CRUD、交易日判定、到期写入在途买入流水、幂等执行 `dca_exec`、活跃日投汇总）。
   - `backend/strategy.py`：逐只策略领域模块（7 种角色、慢网格锚点/步长/三档、风险预算、主动复核、锚点保护与历史）。
   - `backend/rules.py`：六类规则（`valuation_dca` 用 PE/PB 综合分仅 `core_value`、`grid` 状态机、`active_review`、`take_profit`、`rebalance` 5/25 带宽、`position_cap` A/C 合并），删除旧 `drawdown_buy`。
@@ -56,8 +57,8 @@
   - `backend/dashboard.py`：看板数据组装新增 `dca_plans / strategies / strategy_summary`，静态快照仍全内嵌。
   - `backend/tasks.py`：任务编排唯一实现（`TASKS` 增加 `dca`，daily = update→dca→check→report→push；新增定投增改停与重设锚点任务封装）。
   - `backend/web.py` 只保留 HTTP 传输层，新增 `/api/dca-plans` GET/POST/PATCH/DELETE 与 `/api/strategy/reset-anchor`；`cli.py` 新增 `dca` 子命令。
-  - 前端 `frontend/index.html`（1,877 行）：新增「定投计划」卡片与「逐只投资策略建议」卡片（筛选、金额元+占比、三档网格、人工重设锚点），顶部新增「执行定投」按钮；离线快照隐藏定投计划卡片。
-- 代码目录：`backend/`（20 个 .py，含 `fetch/`）、`frontend/index.html`（1,877 行，0 外部 URL）、`tests/test_core.py`（33 个用例）、`scripts/`、`config/`。
+  - 前端 `frontend/index.html`（2,085 行）：新增顶部吸顶标签导航（总览 / 持仓 / 策略 / 交易 / 定投）+ hash 路由 + 数量徽标 + 键盘与移动端支持；卡片按 `data-page` 分组显隐，交易/定投页全宽，切回总览重绘净值 canvas；交易表单新增申购费率（%）与自动确认 chip，在途确认可确认额度包含可覆盖的自动确认买入；离线快照隐藏交易/定投标签。
+- 代码目录：`backend/`（20 个 .py，含 `fetch/`）、`frontend/index.html`（2,085 行，0 外部 URL）、`tests/test_core.py`（37 个用例）、`scripts/`、`config/`。
 - 计划任务 `FundSentinel`：每天 21:20 执行 `E:\fund_platform\scripts\daily.bat`（`python -m backend daily`，无需重新注册）。
 - 桌面快捷方式 `基金哨兵看板.lnk` → `scripts/start_dashboard.bat`（`python -m backend serve`）。
 - 当前无常驻看板服务进程（验证后已停止并确认 8765 空闲）。
@@ -66,7 +67,7 @@
 
 ```powershell
 Set-Location E:\fund_platform
-python -m unittest discover -s tests -v    # 33 个离线测试
+python -m unittest discover -s tests -v    # 37 个离线测试
 python -m backend status                   # 配置/数据库/持仓概况
 python -m backend update                   # 抓净值 + 估值（约 40 秒，需外网）
 python -m backend check                    # 跑规则
@@ -75,7 +76,13 @@ python -m backend dashboard                # 生成 reports/dashboard.html
 python -m backend serve                    # 本地看板 127.0.0.1:8765
 ```
 
-本轮 v0.9 实际验证（2026-12-24）：
+本轮 v0.10 实际验证（2026-12-24）：
+- `python -m unittest discover -s tests -q`：37 个用例全部通过（离线，约 25 秒）；新增 4 个自动确认/交易日顺延/费率/手动覆盖/列迁移用例与 2 项非法费率断言；`node --check` 检查前端脚本语法通过。
+- 真实库只读验证：12-23 四笔买入按 12-23 净值自动确认份额，12-24 两笔买入保持在途；`txn` 仅幂等补 `fee_rate` 列，未改写任何历史行。
+- 隔离副本 + 临时 `serve` + `shot.py` 无头浏览器：五个展示页 hash 切换正常，切回总览后 canvas 正常重绘；交易页显示 4 个自动确认 chip 与 2 个在途 chip，费率表单提交成功；移动端无横向溢出；`consoleErrors: 0`、`markupIntegrity PASS`。
+- 修复自动确认后用「在途确认」覆盖被前端余额校验挡住的问题；真实库未写入测试流水；`config/strategy.yaml` 未入库。
+
+v0.9 验证记录（2026-12-24）：
 - `python -m unittest discover -s tests -q`：33 个用例全部通过（离线，约 6 秒）；新增 10 个用例覆盖定投自动写入/幂等/周月计划/HTTP 全流程、逐只策略角色与金额、网格买卖状态机、限额基金无网格、锚点人工保护、主动复核、A/C 合并上限与综合估值分档。
 - 只读真实数据 `build_dashboard_data` + `render_dashboard`：33 只策略、汇总 `buy 0 / sell 2 / dca 5 / review 10 / pause 11 / hold 5`，HTML 渲染成功（152,903 字节），未写真实库。
 - 临时目录复制配置与真实库副本（不碰真实库）+ 2 个测试定投计划 + 本地服务 + `shot.py` 无头浏览器：页面 `consoleErrors: 0`、`markupIntegrity: []`、无横向溢出；33 张策略卡片与 2 行定投计划渲染正常；截图检查「定投计划」「逐只投资策略建议」布局正常；验证后已停服务、清理临时目录与截图。
@@ -109,11 +116,11 @@ v0.6 重构后验证记录（同一数据基线，2026-12-24）：
 |---|---|---|---|
 | AR-20261224-1 | P1 | 信号动作文案/对象描述在 `backend/report.py` 与 `backend/web.py` 重复，`take_profit_t1` 文案已出现两套 | 已关闭（2026-12-24，`presenters.py`，复查通过） |
 | AR-20261224-2 | P1 | `daily` 等任务流水线在 `backend/cli.py` 与 `backend/web.py` 各实现一遍 | 已关闭（2026-12-24，`tasks.py`，复查通过） |
-| AR-20261224-3 | P2 | 测试覆盖空白：config 合并/路径、db 幂等细节、notify、fetch 失败重试、CLI 参数（交易账本/HTTP 交易流程已补 4 个用例） | 待补充其余细项 |
-| AR-20261224-4 | P2 | `frontend/index.html` 单文件 1,877 行，已超过 1,500 行阈值（v0.9 新增定投计划与逐只策略卡片） | 下一轮优先拆分并先写 ADR |
+| AR-20261224-3 | P2 | 测试覆盖空白：config 合并/路径、db 幂等细节、notify、fetch 失败重试、CLI 参数（交易账本/自动确认/费率/HTTP 交易流程已补 8 个用例） | 待补充其余细项 |
+| AR-20261224-4 | P2 | `frontend/index.html` 单文件 2,085 行，已超过 1,500 行阈值（v0.10 新增顶部多页导航、费率与自动确认交互） | 下一轮优先拆分并先写 ADR |
 | AR-20261224-5 | P2 | 旧命令/路径文档漂移 | 已关闭 |
 
-其他已知限制：蛋卷无历史分位序列；部分长尾指数/NASDAQ 等主动或海外基金无对应估值指数（`tracked_index: null`）；分红导致单位净值台阶可能触发回撤误报；数据源为非官方公开接口，存在改版/限流风险；交易流水目前为**手工表单 MVP**（CSV/截图批量导入与真实脱敏流水回放尚未实现）；`config/funds.yaml` 仍作为期初持仓基线，账本不直接改写它；现金分红使成本为负时 `total_ret` 置空而不强行计算；定投自动执行只写入在途、不猜份额，遇到节假日/周末跳过不自动顺延；周/月计划如果当天非交易日会跳过；网格自动复核依赖 `rule_state.strategy_grid`，首次生成锚点可能被真实库写入；个人真实交易流水、真实策略预算属于隐私数据，只存本地，不得提交或写进文档/记忆。
+其他已知限制：蛋卷无历史分位序列；部分长尾指数/NASDAQ 等主动或海外基金无对应估值指数（`tracked_index: null`）；分红导致单位净值台阶可能触发回撤误报；数据源为非官方公开接口，存在改版/限流风险；交易流水目前为**手工表单 MVP**（CSV/截图批量导入与真实脱敏流水回放尚未实现）；`config/funds.yaml` 仍作为期初持仓基线，账本不直接改写它；现金分红使成本为负时 `total_ret` 置空而不强行计算；定投自动执行写入在途买入，下一交易日净值入库后由账本自动确认（手动确认可覆盖），遇到节假日/周末跳过不自动顺延；周/月计划如果当天非交易日会跳过；网格自动复核依赖 `rule_state.strategy_grid`，首次生成锚点可能被真实库写入；个人真实交易流水、真实策略预算属于隐私数据，只存本地，不得提交或写进文档/记忆。
 
 ## 6. 待用户确认事项
 

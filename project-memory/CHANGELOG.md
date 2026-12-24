@@ -3,6 +3,25 @@
 > 格式参考 Keep a Changelog；按版本倒序记录。提交哈希以 `git log` 为准。
 > 更新日期：2026-12-24
 
+## [v0.10] — 2026-12-24 — 昨日买入自动确认 + 申购费率 + 顶部多展示页
+
+### Added
+
+- **自动确认规则**：`backend/db.py` 新增 `nav_on_or_after(code, date, end)`；`backend/ledger.py` 新增 `_resolve_pending_buys / _resolved_replay`：`kind='buy'`、`shares=0`、日期早于今天且未被手动确认触及的流水，取申请日当天或之后首个有效单位净值（不晚于今天）外扣法推算份额，不改写原始 `txn` 行；今日买入、非交易日净值缺失、QDII 净值未出继续在途；手动 `confirm` 按 FIFO 覆盖对应自动确认批次且不重复计份额。`list_transactions` 输出 `auto_confirmed / confirm_nav / confirm_nav_date`。
+- **申购费率**：`txn` 新增 `fee_rate REAL NOT NULL DEFAULT 0`，`Database._migrate()` 幂等补列不改旧行；`add_transaction` 支持小数费率校验与 `amount/(1+fee_rate)/price` 估算份额；最近操作记录与日报/推送标记自动确认与按日净值，前端交易表单新增「申购费率（%）」与外扣法提示。
+- **顶部多展示页**：`frontend/index.html` 改为顶部吸顶导航（总览 / 持仓 / 策略 / 交易 / 定投）+ hash 路由（`#/overview` 等）+ 数量徽标 + 键盘方向键/Home/End + 移动端横向滚动；卡片通过 `data-page` 分组显隐，交易/定投页全宽；非法 hash 与离线快照访问交易/定投页回退总览；切回总览 `requestAnimationFrame` 重绘净值 canvas。
+- **交互修正**：最近操作表展示「自动确认」chip 与「按某日净值」小字；「在途确认」可确认额度包含可覆盖的自动确认买入金额，避免自动确认后手工覆盖被前端校验拦截。
+
+### Changed
+
+- `effective_holdings / list_transactions / add_transaction 预校验 / void_transaction / 报告 / 推送` 统一经 `_resolved_replay`；`replay` 保持纯函数；`list_transactions` 回读改用 `today=day` 修正历史日期流水错行。
+- `docs/DATABASE.md`、`docs/API.md`（v0.10）、`docs/ARCHITECTURE.md`、`docs/ARCHITECTURE_REVIEW.md`（v0.10 复查）、`docs/DECISIONS.md`（D015/D016）、`docs/PRODUCT.md`、`docs/ROADMAP.md`（v0.10 完成，回测/预算顺延 v0.11/v0.12）、`README.md` 与 `project-memory/` 四件套同步。
+
+### Tests
+
+- 新增 `test_auto_confirm_prior_day_buy_and_today_stays_pending`、`test_auto_confirm_trading_day_fallback_and_fee_rate`、`test_manual_confirm_overrides_auto_without_double_count`、`test_fee_rate_column_migration_preserves_rows` 及 2 项非法费率断言；离线测试 33 → 37 全部通过。
+- 真实库只读验证昨日四笔自动确认、今日两笔仍待确认；隔离副本无头浏览器验证五页切换、徽标、费率表单、自动确认展示与移动端无横向溢出，`consoleErrors: 0`；真实库未写入测试流水。
+
 ## [v0.9] — 2026-12-24 — 定投计划自动写入 + 逐只投资策略
 
 ### Added
