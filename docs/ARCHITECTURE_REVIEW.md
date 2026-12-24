@@ -245,3 +245,20 @@ Select-String -Path backend\*.py -Pattern '^def '
 - AR-20261224-3：仍为 P2，但交易账本/交易 HTTP 接口覆盖已补强；剩余 config/db/notify/fetch/CLI 细项保留。
 - AR-20261224-4：`frontend/index.html` 增至 1,442 行（含今日操作样式/表单/JS），接近 1,500 行触发阈值；下次新增独立页面或大改前先评估拆分方案并记录 ADR。
 - 未发现新增 P1/P0。
+
+### 复查记录 2026-12-24（v0.9 定投计划与逐只策略功能完成后）
+
+**通过项**
+
+- 策略角色、风险预算、网格锚点/三档与金额元+占比只在 `backend/strategy.py` 计算；`rules.rule_grid` 只消费其锚点/档位辅助函数并持久化 `rule_state.strategy_grid`，`report.py` / `dashboard.py` 不重复实现策略或网格计算。
+- 定投到期写入只经 `backend/dca.py → ledger.add_transaction`（`shares=0` 在途 `buy`），会计口径仍只在 `ledger.py`；`dca_exec(plan_id, date)` 唯一约束防重复，写入失败/重复插入时回滚刚写流水。
+- 规则配置与逐只预算分离：`config/rules.yaml` 管规则总开关/阈值，`config/strategy.yaml` 管逐只角色与网格预算（模板 `strategy.example.yaml` 入库，真实预算忽略）；`dca_limited` 在策略层与规则层双重禁止生成网格。
+- 写操作（交易、定投计划增改停、锚点重设、任务）统一经 `tasks._TASK_LOCK`；人工重设锚点受下跌/高估值保护并保留 `history`。
+- 新增 10 个离线测试（定投创建/自动写入/幂等/周末跳过/改额/暂停恢复/校验/周月计划/HTTP 流程、策略角色与金额、网格买卖状态机、限额基金无网格、锚点保护、主动复核、A/C 合并上限、综合估值），总用例 33 个全部通过。
+- 临时隔离库 + 无头浏览器验证：实时看板 33 只策略卡片、2 个测试定投计划渲染正常，`consoleErrors: 0`，无横向溢出；真实库未写入测试计划/流水；临时目录已清理。
+
+**待办变化**
+
+- AR-20261224-4 触发：`frontend/index.html` 增至 1,877 行，已超过 1,500 行阈值；登记为下一轮优先的技术债（拆分样式/脚本或引入轻量静态资源组织，先写 ADR），本次不阻塞功能交付。
+- AR-20261224-3 仍为 P2（测试总数增加，但 config/db/notify/fetch/CLI 细项未补）。
+- 未发现新增 P0/P1。

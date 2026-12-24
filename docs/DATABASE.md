@@ -15,6 +15,8 @@
 | `rule_state` | `PRIMARY KEY (rule_id, key)` | 规则冷却期与状态机（如止盈档位） | `run_rules` → `set_state` |
 | `run_log` | `PRIMARY KEY (task, run_date)` | 每次批处理任务的运行摘要 | `tasks.py`（CLI 与 Web 共用）→ `log_run` |
 | `txn` | `id` 自增；索引 `(code, date)` | 交易流水账本（买入/卖出/分红/红利再投/在途确认与撤销） | `ledger.add_transaction` → `insert_txn`；`ledger.void_transaction` → `void_txn` |
+| `dca_plan` | `id` 自增；索引 `(code)` | 定投计划（金额、频率、起止、启用状态、下次生效日） | `backend/dca.py` → `insert_dca_plan / update_dca_plan` |
+| `dca_exec` | `id` 自增；`UNIQUE (plan_id, date)` | 定投到期执行记录（关联在途买入流水，防重复扣款） | `backend/dca.py:apply_due_plans` → `insert_dca_exec` |
 
 期初持仓（`shares / cost / platform / in_transit / tracked_index ...`）与规则阈值**不存数据库**，分别来自 `config/funds.yaml` 和 `config/rules.yaml`，由 `backend/config.py` 加载为 `Holding` / dict。`config/funds.yaml` 作为**期初持仓基线**，交易流水不直接改写它；当前有效持仓 = 期初基线 + `txn` 表中未作废流水按 `(date, id)` 升序重放（`backend/ledger.py`）。这样既保留原始的配置可追溯，又能让多笔交易追加与撤销可回放。`txn` 表只存操作流水（不含个人配置快照），但 `data/*.db` 仍被 `.gitignore` 排除、不入库。
 
@@ -88,9 +90,38 @@ CREATE TABLE IF NOT EXISTS txn (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_txn_code_date ON txn(code, date);
+
+CREATE TABLE IF NOT EXISTS dca_plan (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL,
+    amount REAL NOT NULL,
+    frequency TEXT NOT NULL DEFAULT 'daily',
+    day_of_week INTEGER,
+    day_of_month INTEGER,
+    weekdays_only INTEGER NOT NULL DEFAULT 1,
+    start_date TEXT NOT NULL,
+    active_from TEXT NOT NULL,
+    end_date TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_dca_plan_code ON dca_plan(code);
+
+CREATE TABLE IF NOT EXISTS dca_exec (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    plan_id INTEGER NOT NULL,
+    date TEXT NOT NULL,
+    txn_id INTEGER NOT NULL,
+    amount REAL NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (plan_id, date)
+);
+CREATE INDEX IF NOT EXISTS idx_dca_exec_plan ON dca_exec(plan_id, date);
 ```
 
-> 数据库初始化由 `Database.__init__` 执行 `executescript(SCHEMA)`，全部为 `IF NOT EXISTS`，可重复打开；`txn` 为 v0.8 新增表，旧库首次打开时自动建表（无破坏性迁移）。
+> 数据库初始化由 `Database.__init__` 执行 `executescript(SCHEMA)`，全部为 `IF NOT EXISTS`，可重复打开；`txn` 为 v0.8 新增表，`dca_plan / dca_exec` 为 v0.9 新增表，旧库首次打开时自动建表（无破坏性迁移）。
 
 ## 3. 字段口径
 
@@ -130,9 +161,9 @@ CREATE INDEX IF NOT EXISTS idx_txn_code_date ON txn(code, date);
 | 字段 | 类型 | 口径 |
 |---|---|---|
 | `date` | TEXT | 信号日期，默认取持仓基金最新净值日期的最大值；可用 `check --date` 覆盖 |
-| `rule_id` | TEXT | 规则 ID：`valuation_dca` / `take_profit` / `rebalance` / `drawdown_buy` / `position_cap` |
+| `rule_id` | TEXT | 规则 ID：`valuation_dca` / `grid` / `active_review` / `take_profit` / `rebalance` / `position_cap` |
 | `fund_code` | TEXT | 基金代码；大类再平衡信号用 `cat:<category>`（如 `cat:bond`） |
-| `action` | TEXT | 动作码，如 `dca_1.5x`、`take_profit_t1`、`rebalance_buy`、`rebalance_sell`、`drawdown_buy`、`position_cap` |
+| `action` | TEXT | 动作码，如 `dca_1.5x`、`grid_buy_l1` / `grid_sell_l1`、`active_review_drawdown`、`active_trim`、`take_profit_t1`、`rebalance_buy`、`rebalance_sell`、`position_cap` |
 | `message` | TEXT | 面向用户的中文提示语（含金额/比例/理由） |
 | `status` | TEXT | 默认 `new`，当前未做已读/处理状态流转 |
 | `created_at` | TEXT | 本地时间 `YYYY-MM-DD HH:MM:SS` |
@@ -144,10 +175,10 @@ CREATE INDEX IF NOT EXISTS idx_txn_code_date ON txn(code, date);
 
 | 字段 | 类型 | 口径 |
 |---|---|---|
-| `rule_id` | TEXT | 规则 ID |
+| `rule_id` | TEXT | 规则 ID；慢网格状态使用固定键 `strategy_grid`（`key` 为基金代码） |
 | `key` | TEXT | 状态键：冷却记录通常为基金代码 / `cat:<category>`；止盈状态机按基金代码保存档位 |
 | `last_fired` | TEXT | 最近触发日期 `YYYY-MM-DD`（用于冷却计算） |
-| `state_json` | TEXT | JSON 字符串，存放规则自定义状态（如止盈 `{"tier": 1}`）；`last_fired` 不重复放入 |
+| `state_json` | TEXT | JSON 字符串，存放规则自定义状态：止盈 `{"tier": 1}`；慢网格 `{"anchor", "anchor_date", "step", "set_at", "last_review", "open_levels": [...], "last_zone", "history": [...]}`（`anchor` 为 P0，`open_levels` 记录各档已买入未卖出状态，`history` 保存自动/人工重设记录）；`last_fired` 不重复放入 |
 | `updated_at` | TEXT | 更新时间 |
 
 - `get_state` 返回 `{"last_fired": ..., **state_json}`；`state_json` 解析失败时仅忽略状态部分，不抛错。
@@ -157,7 +188,7 @@ CREATE INDEX IF NOT EXISTS idx_txn_code_date ON txn(code, date);
 
 | 字段 | 类型 | 口径 |
 |---|---|---|
-| `task` | TEXT | 任务名：`update` / `check` / `daily`（Web 触发任务经 `tasks.run_task` 与 CLI 共用同一套 `run_log` 写入） |
+| `task` | TEXT | 任务名：`update` / `dca` / `check` / `report` / `daily`（Web 触发任务经 `tasks.run_task` 与 CLI 共用同一套 `run_log` 写入） |
 | `run_date` | TEXT | 运行自然日 `YYYY-MM-DD` |
 | `status` | TEXT | `ok`（全部成功）/ `partial`（部分基金失败）/ `failed` |
 | `detail` | TEXT | 摘要，截断至 2000 字符（如 `nav_ok=33 nav_fail=0 eva=63 eva_err=None`） |
@@ -192,6 +223,36 @@ CREATE INDEX IF NOT EXISTS idx_txn_code_date ON txn(code, date);
 - 任意流水导致份额/在途为负都会在重放时抛 `LedgerError`；新增前用完整重放预校验，撤销前用剩余流水模拟重放，失败则拒绝撤销。
 - 无任何有效流水时，`effective_holdings` 直接返回 `cfg.holdings` 原对象，保证期初份额小数位与历史快照完全一致。
 
+### 3.7 `dca_plan` 与 `dca_exec` 定投计划
+
+| 字段（`dca_plan`） | 类型 | 口径 |
+|---|---|---|
+| `id` | INTEGER | 自增主键 |
+| `code` | TEXT | 基金代码，必须在持仓中；同一基金同时最多一个 `enabled=1` 计划 |
+| `amount` | REAL | 每次定投金额（元，2 位小数，`>0`） |
+| `frequency` | TEXT | `daily` 每交易日 / `weekly` 每周 / `monthly` 每月 |
+| `day_of_week` / `day_of_month` | INTEGER | 周计划星期（0=周一…6=周日）/ 月计划日期（1~28）；不适用为 NULL |
+| `weekdays_only` | INTEGER | 1=仅交易日执行（默认；周计划不能选周六/日）；0=按自然日判断，但库中已有净值时实际仍只在净值日期执行 |
+| `start_date` | TEXT | 计划开始日期，不可早于创建当天 |
+| `active_from` | TEXT | 首次自动执行起算日：创建时为 `max(start_date, 创建次日)`；暂停后恢复重置为恢复次日，避免补暂停期 |
+| `end_date` | TEXT | 可空；不能早于 `start_date` |
+| `enabled` | INTEGER | 1 启用 / 0 停用（暂停或删除均置 0，保留历史） |
+| `note` | TEXT | 备注，最长 200 字 |
+| `created_at` / `updated_at` | TEXT | 本地时间 |
+
+| 字段（`dca_exec`） | 类型 | 口径 |
+|---|---|---|
+| `id` | INTEGER | 自增主键 |
+| `plan_id` | INTEGER | 对应 `dca_plan.id` |
+| `date` | TEXT | 执行日期（到期交易日/交易日） |
+| `txn_id` | INTEGER | 由 `ledger.add_transaction` 生成的在途买入流水 ID（`kind='buy', shares=0`）；该流水被撤销时该执行记录视为未生效 |
+| `amount` | REAL | 本次执行金额（元） |
+| `created_at` | TEXT | 执行时间 |
+
+- 唯一约束 `(plan_id, date)` 保证同一计划同一天只扣一次；停服后补跑只会写一次。
+- 交易日判定：优先使用 `nav` 表中已有净值日期（若库中已有任意净值）；初始空库退化为周一至周五。周末/非交易日跳过，不自动顺延。
+- 执行写入的流水计入 `txn`（在途与成本），后续用户在「今日操作 → 在途确认」录入真实份额。
+
 ## 4. 读写路径与事务
 
 | 操作 | 方法 | 说明 |
@@ -208,6 +269,8 @@ CREATE INDEX IF NOT EXISTS idx_txn_code_date ON txn(code, date);
 | 流水写入 | `insert_txn(date, code, kind, amount, shares, price, note)` → `id` | 单条 `INSERT` + `commit` |
 | 流水读取 | `txns(active_only=True)` | 默认只取 `voided=0`，按 `date ASC, id ASC`（重放顺序）；`ledger.list_transactions` 再按倒序取最近 N 条 |
 | 流水撤销 | `void_txn(id)`、`remove_txn(id)` | `void_txn` 置 `voided=1` + `voided_at`（软删除）；`remove_txn` 仅用于插入后自检失败回滚，不对外 |
+| 定投计划 | `insert_dca_plan / get_dca_plan / dca_plans / update_dca_plan` | 计划 CRUD（`enabled_only` 可选） |
+| 定投执行 | `insert_dca_exec / dca_execs / dca_exec(plan_id, date)` | `(plan_id, date)` 唯一；查询执行记录并关联流水 `voided` 状态 |
 
 - 每次写操作立即 `commit()`（自动提交、无长事务）；SQLite 单文件，写入并发由 CLI 单进程 + Web `_TASK_LOCK` 串行保证。
 - `Database` 实现 `__enter__/__exit__`，CLI 与 Web 都使用 `with Database(cfg.db_path) as db:`。
@@ -222,6 +285,7 @@ CREATE INDEX IF NOT EXISTS idx_txn_code_date ON txn(code, date);
 | `index_eva` | 63 个指数（最新估值日 2026-12-23） |
 | `signal` | 13 条（最新信号日 2026-12-23） |
 | `txn` | 0 条（交易账本初始为空，期初持仓仍来自 `config/funds.yaml`） |
+| `dca_plan` / `dca_exec` | 0 条（尚未在真实库登记定投计划；需用户自行在实时看板录入每日限额） |
 
 > 以上为本地运行态数据，会随每次 `update` 变化，仅作健康检查参考。
 

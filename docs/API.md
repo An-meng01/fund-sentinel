@@ -2,7 +2,7 @@
 
 > 更新日期：2026-12-24
 > 实现位置：`backend/web.py`（HTTP 传输）、`backend/dashboard.py`（视图数据与静态快照）、`backend/tasks.py`（任务编排）、`backend/cli.py`（命令行）
-> 适用版本：v0.8（交易流水 / 今日操作录入）
+> 适用版本：v0.9（定投计划 / 逐只策略建议）
 
 ## 1. HTTP 服务
 
@@ -28,7 +28,12 @@
 | GET | `/api/transactions?limit=<N>` | 最近交易流水（默认 30，范围 1~500） |
 | POST | `/api/transactions` | 记录一笔操作，写入账本并自动刷新规则信号、日报与看板 |
 | DELETE | `/api/transactions/<id>` | 撤销（作废）一笔操作并自动刷新分析 |
-| POST | `/api/run` | 触发后台任务（`update` / `check` / `report` / `daily`） |
+| GET | `/api/dca-plans` | 定投计划列表（含累计执行次数/金额、下次起算日 `active_from`） |
+| POST | `/api/dca-plans` | 新建定投计划（当天不补写，从次日起自动执行） |
+| PATCH | `/api/dca-plans/<id>` | 修改金额/频率/截止日期/备注，或暂停/恢复（`enabled`） |
+| DELETE | `/api/dca-plans/<id>` | 停用定投计划（软停用，保留历史执行与流水） |
+| POST | `/api/strategy/reset-anchor` | 人工重设某只网格基金的锚点（受下跌/高估值保护，保留历史） |
+| POST | `/api/run` | 触发后台任务（`update` / `dca` / `check` / `report` / `daily`） |
 | 其他 | 任意未知路径 | 404 `{"ok": false, "message": "not found"}` |
 
 ### 1.3 GET `/api/overview`
@@ -69,8 +74,33 @@
     ],
     "dca": [
       {"index": "SH000300", "index_name": "沪深300", "fund_code": "000001", "fund_name": "示例基金A",
-       "proxy": false, "pe_pct": 0.575, "eva_type": "normal", "mult": 1.0, "label": "标准 1.0x"}
+       "proxy": false, "pe_pct": 0.575, "pb_pct": 0.40, "score": 0.4875, "eva_type": "mid", "mult": 1.0, "label": "综合分30%~70% · 标准 1.0x"}
     ],
+    "dca_plans": [
+      {"id": 1, "code": "000004", "name": "示例限额基金", "platform": "alipay", "platform_label": "支付宝",
+       "amount": 100.0, "frequency": "daily", "frequency_label": "每交易日", "schedule_label": "每个交易日",
+       "weekdays_only": true, "start_date": "2026-01-01", "active_from": "2026-01-02", "end_date": null,
+       "enabled": true, "note": "每日限额定投", "exec_count": 3, "invested_amount": 300.0,
+       "last_exec_date": "2026-01-05", "created_at": "2026-01-01 20:00:00", "updated_at": "2026-01-01 20:00:00"}
+    ],
+    "strategies": [
+      {"code": "000002", "name": "示例网格基金", "category": "a_satellite", "category_label": "A股卫星",
+       "platform": "alipay", "platform_label": "支付宝", "role": "grid", "role_label": "卫星网格",
+       "strategy_name": "慢网格（锚点 P0 + 三档）", "action_kind": "buy", "action": "第1档买入",
+       "amount_yuan": 100.0, "amount_pct": 0.01, "reason": "……", "detail": "……",
+       "buy_rule": "……", "sell_rule": "……", "weight": 0.02, "group_weight": 0.02, "max_weight": 0.05,
+       "vol": 0.21, "drawdown_250": -0.18, "nav": 0.90, "nav_date": "2026-01-05",
+       "anchor": {"p0": 1.0, "date": "2026-01-02", "step": 0.10, "next_review": "2026-07-01",
+                  "history": [{"date": "2026-01-02", "anchor": 1.0, "reason": "initial"}]},
+       "levels": [{"level": 1, "nav": 0.90, "drop_pct": 0.10, "ratio": 0.2, "amount_yuan": 100.0,
+                   "amount_pct": 0.01, "status": "等待"}],
+       "grid_budget": 500.0, "dca": null, "valuation": null,
+       "category_overweight": false, "category_underweight": false}
+    ],
+    "strategy_summary": {
+      "counts": {"buy": 0, "sell": 0, "dca": 1, "review": 0, "pause": 0, "hold": 1},
+      "suggested_buy_yuan": 0.0, "suggested_sell_yuan": 0.0
+    },
     "radar": [
       {"index_code": "TEST001", "name": "示例指数", "pe": 18.0, "pb": 1.4,
        "pe_pct": 0.01, "pb_pct": 0.05, "dividend_yield": 0.02,
@@ -101,7 +131,11 @@
 | `categories[]` | 大类配置：当前市值/占比/目标占比/偏离/状态（超配/低配/均衡/未设目标）/盈亏；偏离超过 `thresholds.band`（默认 0.05）才判超配/低配 |
 | `positions[]` | 持仓明细（按估算市值降序）；`market_value` 含 `in_transit`；无净值时 `market_value/pnl/ret` 可能为 `null`；`shares` 为已确认份额，不含在途 |
 | `signals[]` | 当日信号（最新在前，最多 50 条）：规则 ID/中文名、动作码/中文标签、对象（基金 `名称（代码）` 或 `大类名称（大类）`）、完整提示；`rule_name / action_label / object` 由 `backend/presenters.py` 统一生成（`take_profit_tN` → `分批止盈（第 N 档）`） |
-| `dca[]` | `valuation_dca.bindings` 中每个指数对应的定投倍数行；无估值时 `pe_pct=null, mult=null, label="暂无估值"`；`proxy=true` 表示代理指数 |
+| `dca[]` | `valuation_dca.bindings` 中每个指数对应的定投倍数行；`score` 为 PE/PB 综合分（`pe_pct`、`pb_pct` 的平均，缺一个时用另一个）；无估值时 `score=null, mult=null, label="暂无估值"`；`proxy=true` 表示代理指数 |
+| `dca_plans[]` | 定投计划（含已停用）；`active_from` 为首次自动执行起算日（登记次日与 `start_date` 较晚者；恢复后重置为恢复次日）；`exec_count/invested_amount` 只统计未撤销流水；`last_exec_date` 为最近一次有效执行日（无则为 `null`） |
+| `strategies[]` | 逐只策略建议（按动作优先级 sell→buy→dca→review→pause→hold 排序）：`code/name/category/role/role_label/strategy_name/action_kind/action/amount_yuan/amount_pct/reason/detail/buy_rule/sell_rule/weight/group_weight/max_weight/vol/drawdown_250/nav/nav_date/anchor/levels/grid_budget/dca/valuation/category_overweight/category_underweight`；`anchor` 为 `{p0, date, step, next_review, history}`（无网格为 `null`）；`levels[]` 每档 `{level, nav, drop_pct, ratio, amount_yuan, amount_pct, status}`（`status` 为中文状态如 等待/已买/已卖）；`dca` 为启用中的定投计划摘要（日投/月投折算与计划数）或无则 `null` |
+| `valuation`（行内） | 估值定投倍数章节/策略的估值信息：`index, index_name, pe_pct, pb_pct, composite`（综合分）, `mult, label`；无对应指数为 `null` |
+| `strategy_summary` | 逐只策略动作计数与建议买入/卖出金额合计（元） |
 | `radar[]` | 全部指数估值按 `pe_pct` 升序（最多 500 条用于前端过滤），`is_tracked` 表示与某只持仓的 `tracked_index` 关联 |
 | `thresholds` | `low` / `high` 估值分位阈值、`band` 再平衡偏离带 |
 | `disclaimer` | `settings.report.disclaimer` 免责声明文本 |
@@ -144,9 +178,10 @@
 | `task` | 行为（成功后都会刷新 `reports/dashboard.html`） | 成功 `message` 示例 |
 |---|---|---|
 | `update` | 抓取全部持仓净值 + 指数估值，写库 | `净值成功 33 只、失败 0 只；指数估值 63 个（耗时 42.1 秒）` |
-| `check` | 以最新快照日期跑五类规则写信号 | `2026-12-23 触发 0 条新信号` |
+| `dca` | 执行所有启用中计划在最新净值日到期的定投，写入在途买入流水并刷新分析 | `定投计划：执行 2 笔、金额 200.00 元` |
+| `check` | 以最新快照日期跑六类规则写信号 | `2026-12-23 触发 0 条新信号` |
 | `report` | 生成当日 Markdown 日报 + 刷新快照 | `报告与看板快照已生成：daily-2026-12-23.md` |
-| `daily` | update → check → report → 刷新快照 → push（飞书，若启用） | `更新完成：净值 33/33 只，估值 63 个，新信号 0 条，daily-2026-12-23.md` |
+| `daily` | update → dca → check → report → 刷新快照 → push（飞书，若启用） | `更新完成：净值 33/33 只，估值 63 个，定投 2 笔，新信号 0 条，daily-2026-12-23.md` |
 
 - 成功：`200 {"ok": true, "message": "..."}`。
 - 未知任务：`400 {"ok": false, "message": "未知任务：xxx"}`。
@@ -245,6 +280,55 @@
 - 撤销前会模拟重放剩余流水；若撤销会导致后续卖出超卖或在途确认金额不足，返回 `400`（如 `无法撤销：撤销后会导致后续交易份额不足（...）`），且不修改数据。
 - 记录不存在/已撤销 → `400`；编号非正整数 → `400 {"ok": false, "message": "无效的操作记录编号"}`；内部异常 → `500`。
 
+### 1.9 GET `/api/dca-plans`
+
+返回 `200 {"ok": true, "plans": [...]}`，字段与 `GET /api/overview` 的 `dca_plans[]` 相同；包含已停用计划（按 `enabled DESC, id DESC`）。
+
+### 1.10 POST `/api/dca-plans`
+
+请求体：
+
+```json
+{
+  "code": "000004",
+  "amount": 100.0,
+  "frequency": "daily",
+  "weekdays_only": true,
+  "start_date": "2026-01-01",
+  "end_date": null,
+  "note": "每日限额定投"
+}
+```
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `code` | 是 | 持仓基金代码；同一基金同时最多一个启用计划（重复返回 400） |
+| `amount` | 是 | 每次定投金额（元，`> 0`，≤ 1,000,000，四舍五入 2 位） |
+| `frequency` | 否 | `daily`（默认）/ `weekly` / `monthly` |
+| `weekdays_only` | 否 | 默认 `true`；周计划选周六/日会被拒绝；非交易日跳过不自动顺延 |
+| `day_of_week` | weekly 必填 | `0=周一` … `6=周日` |
+| `day_of_month` | monthly 必填 | `1~28` |
+| `start_date` | 否 | 默认今天；不能早于今天（历史定投用「今日操作」补记） |
+| `end_date` | 否 | 可空；不能早于 `start_date` |
+| `note` | 否 | 最长 200 字 |
+
+- 登记当天**不会补写**：`active_from = max(start_date, 明天)`，避免与当天已手工买入重复；
+- 成功 `200`：`{"ok": true, "message": "已登记定投计划 #1：…", "plan": {...}, "refresh": {...}}`；校验失败 `400`；写入后自动刷新规则、日报与静态看板。
+
+### 1.11 PATCH `/api/dca-plans/<id>` 与 DELETE `/api/dca-plans/<id>`
+
+- PATCH 请求体可含 `amount`、`frequency`/`day_of_week`/`day_of_month`/`weekdays_only`、`end_date`、`note`、`enabled`（`true` 恢复 / `false` 暂停）；开始日期不可改；暂停后重新启用 `active_from` 设为次日，不补暂停期间；空更新返回 `400 {"ok": false, "message": "没有可更新的字段"}`。
+- DELETE 为软停用（`enabled=0`），不删除历史执行与流水；对已停用计划再次 DELETE 返回 `400`。
+- 成功 `200 {"ok": true, "message": "...", "plan": {...}, "refresh": {...}}`；计划不存在/参数非法 `400`。
+
+### 1.12 POST `/api/strategy/reset-anchor`
+
+请求体 `{"code": "000002"}`。人工重设逐只网格基金的锚点为当前最新净值（重新取整轮网格）：
+
+- 仍受保护：处于明显下跌（最新净值低于 `P0×(1+0.5s)`）或估值综合分 ≥ 70% 时返回 `400`；
+- 非网格角色（如 `dca_limited` / `bond` / `active`）或网格预算为 0 的基金返回 `400`；
+- 成功 `200`：`{"ok": true, "message": "...", "anchor": {"code", "old_anchor", "new_anchor", "date", "step"}, "refresh": {...}}`，旧锚点与变更历史保留在 `rule_state.strategy_grid.history`，未平仓档位清空并触发重算。
+
 ## 2. 离线静态快照
 
 `python -m backend dashboard`（或 `daily` / Web 触发任务）会调用 `backend/dashboard.py` 的 `write_dashboard_static`，把 `build_dashboard_data(include_nav=True)` 的结果序列化，替换 `frontend/index.html` 中的 `__BOOT_DATA__`，写入 `reports/dashboard.html`：
@@ -264,7 +348,8 @@
 | `report` | `--date YYYY-MM-DD` | 生成 `reports/daily-<date>.md` | 0 |
 | `radar` | `--top N`、`--low` | 打印全市场低位指数（`--low` 只看低于 `valuation.low_percentile`，最多 20 条） | 0 |
 | `push` | `--date YYYY-MM-DD` | 推送当日信号到飞书 | `sent`/`skipped` 为 0，否则 1 |
-| `daily` | — | update → check → report → 保存静态看板 → push | 0 |
+| `dca` | — | 执行所有启用中计划在最新净值日到期的定投并刷新分析 | 0 |
+| `daily` | — | update → dca → check → report → 保存静态看板 → push | 0 |
 | `serve` | `--host`（默认 `127.0.0.1`）、`--port`（默认 8765）、`--no-open` | 启动本地看板服务；端口占用打印中文提示 | 启动失败 1 |
 | `dashboard` | — | 只生成 `reports/dashboard.html` 离线快照 | 0 |
 | `status` | — | 打印版本、数据库大小、持仓/净值/估值/信号数量、总市值盈亏、推送配置 | 0 |
