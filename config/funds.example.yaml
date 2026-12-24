@@ -1,10 +1,15 @@
-# ⚠ 示例配置：把本文件复制为 config/funds.yaml 后，填入你自己的份额（shares）与净投入成本（cost）
+# ⚠ 示例配置：把本文件复制为 config/funds.yaml 后，填入你自己的份额（shares）、成本（cost）与在途金额（in_transit）
 # config/funds.yaml 已被 .gitignore 忽略，不会把你的真实持仓推到 GitHub。
+# platform: alipay / tiantian（可在 platform_labels 扩展）；市值 = shares × 最新净值 + in_transit
 # 基金哨兵 · 持仓与目标配置
-# 数据口径：份额 / 成本来自支付宝《基金资产证明》《基金交易明细》（净值截至 2026-12-22，交易截至 2026-12-23）
-# cost = 累计净投入（累计买入 − 累计卖出 − 现金分红），盈亏 = 市值 − cost
+# 数据来源：
+#   1) 支付宝（platform: alipay）：《基金资产证明》《基金交易明细》，净值截至 2026-12-22，交易截至 2026-12-23
+#   2) 天天基金（platform: tiantian）：账户持仓截图（未标注日期），按 2026-12-23 A股净值 / 2026-12-22 QDII 净值反推份额
+#      - 成本 cost = 资产 − 持仓收益；份额 shares = (资产 − 在途) ÷ 对应净值；在途 in_transit 单独计入市值、不随净值波动
+#      - 006848 资产 2,000 元全部为在途（2 笔），故 shares=0、in_transit=2000；确认份额后请更新
+# cost = 累计净投入，盈亏 = 市值 − cost；市值 = shares × 最新净值 + in_transit
 # tracked_index 用于关联蛋卷指数估值；index_proxy: true 表示用相近指数代理，仅作参考
-as_of: "2026-12-22"
+as_of: "2026-12-23"
 
 category_labels:
   bond: 债券
@@ -12,6 +17,10 @@ category_labels:
   a_satellite: A股卫星
   overseas: 海外QDII
   gold: 黄金
+
+platform_labels:
+  alipay: 支付宝
+  tiantian: 天天基金
 
 # 目标比例（对应 2026-12 方案：债 40 / A股 28 / 海外 22 / 黄金 10）
 category_targets:
@@ -194,6 +203,59 @@ holdings:
     category: gold
     shares: 0
     cost: 0.00
+    tracked_index: null
+
+  # ===== 天天基金（platform: tiantian）=====
+  # bond
+  - code: "006848"
+    name: "博时中债5-10农发行A"
+    category: bond
+    platform: tiantian
+    shares: 0
+    cost: 0.00
+    in_transit: 0.00
+    tracked_index: null
+  - code: "020741"
+    name: "华泰保兴安悦债券C"
+    category: bond
+    platform: tiantian
+    shares: 0
+    cost: 0.00
+    in_transit: 0.00
+    tracked_index: null
+  - code: "004264"
+    name: "海富通瑞合纯债A"
+    category: bond
+    platform: tiantian
+    shares: 0
+    cost: 0.00
+    in_transit: 0.00
+    tracked_index: null
+  # overseas
+  - code: "021540"
+    name: "华安法国CAC40ETF发起式联接（QDII）C"
+    category: overseas
+    platform: tiantian
+    shares: 0
+    cost: 0.00
+    in_transit: 0.00
+    tracked_index: null
+  - code: "019075"
+    name: "嘉实全球产业精选混合发起式（QDII）人民币"
+    category: overseas
+    platform: tiantian
+    shares: 0
+    cost: 0.00
+    in_transit: 0.00
+    tracked_index: null
+  # a_satellite
+  - code: "015790"
+    name: "永赢高端装备智选混合发起C"
+    category: a_satellite
+    platform: tiantian
+    shares: 0
+    cost: 0.00
+    in_transit: 0.00
     tracked_index: null
 # 只关注估值、不持有的指数（可选）
 watch_indices: []

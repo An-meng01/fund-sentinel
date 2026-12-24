@@ -106,6 +106,9 @@ def build_dashboard_data(db: Database, cfg: Config, include_nav: bool = False) -
                 "pnl": p.pnl,
                 "ret": p.ret,
                 "weight": p.weight,
+                "platform": p.platform,
+                "platform_label": p.platform_label,
+                "in_transit": p.in_transit,
                 "tracked_index": h.tracked_index,
                 "index_proxy": h.index_proxy,
             }
@@ -179,7 +182,12 @@ def build_dashboard_data(db: Database, cfg: Config, include_nav: bool = False) -
             "ret": snap["total_ret"],
             "count": len(snap["positions"]),
             "signal_count": len(signals),
+            "in_transit": snap.get("total_in_transit", 0.0),
         },
+        "platforms": [
+            {"key": k, "label": v["label"], "value": v["value"], "cost": v["cost"], "pnl": v["pnl"], "count": v["count"]}
+            for k, v in sorted(snap.get("by_platform", {}).items(), key=lambda kv: -kv[1]["value"])
+        ],
         "categories": categories,
         "positions": positions,
         "signals": signals,

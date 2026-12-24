@@ -53,6 +53,8 @@ class Holding:
     cost: float = 0.0
     tracked_index: str | None = None
     index_proxy: bool = False
+    platform: str = "alipay"     # 持仓平台：alipay / tiantian（可在 funds.yaml 的 platform_labels 扩展）
+    in_transit: float = 0.0      # 在途金额（已扣款未确认份额，元）；计入市值但不随净值波动
     note: str = ""
 
 
@@ -88,6 +90,11 @@ class Config:
 
     def category_labels(self) -> dict[str, str]:
         return self.funds.get("category_labels") or {}
+
+    def platform_labels(self) -> dict[str, str]:
+        labels = {"alipay": "支付宝", "tiantian": "天天基金"}
+        labels.update(self.funds.get("platform_labels") or {})
+        return labels
 
     def category_targets(self) -> dict[str, float]:
         return {k: float(v) for k, v in (self.funds.get("category_targets") or {}).items()}

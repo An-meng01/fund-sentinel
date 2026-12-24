@@ -65,6 +65,14 @@ def build_report(db, cfg: Config, date: str | None = None) -> tuple[str, str]:
     w(f"| 累计浮盈/亏 | {snap['total_pnl']:+,.2f} 元 |")
     w(f"| 累计收益率 | {_fmt_pct(snap['total_ret'])} |")
     w("")
+    if snap.get("by_platform"):
+        parts = [
+            f"{p['label']} {p['value']:,.2f} 元（{p['count']} 只，成本 {p['cost']:,.2f}，盈亏 {p['pnl']:+,.2f}）"
+            for p in sorted(snap["by_platform"].values(), key=lambda x: -x["value"])
+        ]
+        w("- 平台分布：" + "　|　".join(parts))
+    if snap.get("total_in_transit"):
+        w(f"- 其中在途金额（已扣款未确认份额）：{snap['total_in_transit']:,.2f} 元，计入市值但不随净值波动")
     if snap["positions"]:
         best = max((p for p in snap["positions"] if p.ret is not None), key=lambda p: p.ret, default=None)
         worst = min((p for p in snap["positions"] if p.ret is not None), key=lambda p: p.ret, default=None)
@@ -156,12 +164,13 @@ def build_report(db, cfg: Config, date: str | None = None) -> tuple[str, str]:
     # 五、持仓明细
     w("## 五、持仓明细（按市值降序）")
     w("")
-    w("| 代码 | 基金 | 大类 | 份额 | 最新净值 | 净值日期 | 日涨跌 | 市值（元） | 成本（元） | 盈亏（元） | 收益率 | 占比 |")
-    w("|---|---|---|---:|---:|---|---:|---:|---:|---:|---:|---:|")
+    w("| 代码 | 基金 | 大类 | 平台 | 份额 | 最新净值 | 净值日期 | 日涨跌 | 市值（元） | 成本（元） | 盈亏（元） | 收益率 | 占比 |")
+    w("|---|---|---|---|---:|---:|---|---:|---:|---:|---:|---:|---:|")
     for p in sorted(snap["positions"], key=lambda p: -(p.est_value or 0)):
         h = p.holding
+        plat = p.platform_label + (f"（在途 {p.in_transit:,.2f}）" if p.in_transit else "")
         w(
-            f"| {h.code} | {h.name} | {p.label} | {h.shares:,.2f} | "
+            f"| {h.code} | {h.name} | {p.label} | {plat} | {h.shares:,.2f} | "
             f"{(f'{p.unit:.4f}' if p.unit is not None else '—')} | {p.nav_date or '—'} | {_fmt_pct(p.daily_pct)} | "
             f"{_fmt_money(p.market_value)} | {_fmt_money(p.cost)} | {_fmt_money(p.pnl)} | {_fmt_pct(p.ret)} | {_fmt_pct(p.weight, signed=False)} |"
         )

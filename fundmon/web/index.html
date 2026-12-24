@@ -263,7 +263,8 @@ body:not(.live) .actions { display: none; }
 .empty b { display: block; color: var(--ink-2); font-size: 14px; margin-bottom: 4px; }
 
 /* ============ 持仓表格 ============ */
-.table-tools { display: flex; align-items: center; gap: 8px; }
+.table-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.plat-filters { display: flex; gap: 4px; flex-wrap: wrap; }
 .search {
   width: 190px; padding: 6px 11px; border-radius: 9px; border: 1px solid var(--line);
   background: var(--card-2); color: var(--ink); font-size: 12.5px; outline: none; font-family: inherit;
@@ -287,6 +288,13 @@ table.holdings { width: 100%; border-collapse: collapse; font-size: 12.8px; min-
 .fund-cell { display: flex; flex-direction: column; line-height: 1.35; max-width: 240px; }
 .fund-cell .fname { font-weight: 600; font-size: 12.8px; white-space: normal; }
 .fund-cell .fcode { font-size: 11px; color: var(--ink-3); font-family: var(--num); letter-spacing: .03em; }
+.plat-tag {
+  display: inline-block; font-style: normal; font-family: var(--font); font-size: 10px; font-weight: 600;
+  padding: 0 5px; margin-left: 4px; border-radius: 5px; vertical-align: 1px;
+  background: var(--accent-soft); color: var(--accent); letter-spacing: 0;
+}
+.plat-tag.tiantian { background: var(--gold-soft); color: var(--gold); }
+.transit { color: var(--gold); font-family: var(--font); font-size: 10.5px; margin-left: 4px; }
 .cat-tag { font-size: 11px; color: var(--ink-2); background: var(--card-2); border: 1px solid var(--line); padding: 1px 6px; border-radius: 6px; white-space: nowrap; }
 .cat-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; }
 .nav-cell small { display: block; font-size: 10.5px; color: var(--ink-3); font-family: var(--num); }
@@ -461,6 +469,7 @@ footer { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
         <div class="card-head">
           <h3 class="card-title"><span class="dot"></span>持仓明细</h3>
           <div class="table-tools">
+            <div class="plat-filters" id="platformFilters"></div>
             <input class="search" id="holdingSearch" type="search" placeholder="搜索基金名称 / 代码…">
           </div>
         </div>
@@ -571,6 +580,7 @@ window.__BOOT__ = __BOOT_DATA__;
   const state = {
     data: null,
     holdingsQuery: '',
+    platformFilter: 'all',
     sort: { key: 'market_value', dir: -1 },
     radarFilter: 'all',
     nav: { code: null, days: 250, series: [], hover: null, geom: null, reqId: 0 },
@@ -619,8 +629,9 @@ window.__BOOT__ = __BOOT_DATA__;
       ? Object.keys(ruleCounts).map((k) => `${RULE_SHORT[k] || k} ${ruleCounts[k]}`).join(' · ')
       : '今日无触发信号';
     const lowCount = d.radar.filter((r) => r.pe_pct < d.thresholds.low).length;
+    const platSub = (d.platforms || []).map((p) => `${p.label} ${p.count}`).join(' / ');
     const kpis = [
-      { label: '总市值', value: fmtMoney(t.value), unit: '元', sub: `${t.count} 只持仓 · 净值日 ${esc(d.dates.nav || '—')}`, accent: 'var(--accent)' },
+      { label: '总市值', value: fmtMoney(t.value), unit: '元', sub: `${t.count} 只持仓${platSub ? '（' + platSub + '）' : ''} · 净值日 ${esc(d.dates.nav || '—')}`, accent: 'var(--accent)' },
       { label: '累计净投入', value: fmtMoney(t.cost), unit: '元', sub: '累计买入 − 卖出 − 现金分红', accent: 'var(--ink-2)' },
       { label: '浮动盈亏', value: fmtMoney(t.pnl, true), unit: '元', cls: clsUpDown(t.pnl), chip: fmtPct(t.ret, true), chipCls: clsUpDown(t.pnl), sub: '按最新净值计算', accent: t.pnl >= 0 ? 'var(--up)' : 'var(--down)' },
       { label: '今日信号', value: String(t.signal_count), unit: '条', sub: sigSub, accent: 'var(--gold)' },
@@ -698,9 +709,20 @@ window.__BOOT__ = __BOOT_DATA__;
   }
 
   /* ============ 渲染：持仓明细 ============ */
+  function renderPlatformChips(d) {
+    const plats = d.platforms || [];
+    if (plats.length <= 1) { $('#platformFilters').innerHTML = ''; return; }
+    const all = [`<button class="fbtn ${state.platformFilter === 'all' ? 'on' : ''}" data-platform="all">全部 ${d.positions.length}</button>`];
+    plats.forEach((p) => {
+      all.push(`<button class="fbtn ${state.platformFilter === p.key ? 'on' : ''}" data-platform="${esc(p.key)}">${esc(p.label)} ${p.count}</button>`);
+    });
+    $('#platformFilters').innerHTML = all.join('');
+  }
+
   function renderHoldings(d) {
     const q = state.holdingsQuery.trim().toLowerCase();
-    const rows = d.positions.filter((p) => !q || p.name.toLowerCase().includes(q) || p.code.includes(q));
+    const pf = state.platformFilter;
+    const rows = d.positions.filter((p) => (pf === 'all' || p.platform === pf) && (!q || p.name.toLowerCase().includes(q) || p.code.includes(q)));
     const key = state.sort.key, dir = state.sort.dir;
     rows.sort((a, b) => {
       const av = a[key] == null ? -Infinity : a[key];
@@ -710,8 +732,10 @@ window.__BOOT__ = __BOOT_DATA__;
     $('#holdingsBody').innerHTML = rows.map((p) => {
       const color = CAT_COLORS[p.category] || '#888';
       const w = p.weight != null ? p.weight * 100 : 0;
+      const platCls = p.platform === 'tiantian' ? 'tiantian' : '';
+      const transit = p.in_transit > 0 ? `<span class="transit">在途 ${fmtMoney(p.in_transit)}</span>` : '';
       return `<tr>
-        <td><div class="fund-cell"><span class="fname">${esc(p.name)}</span><span class="fcode">${esc(p.code)}${p.index_proxy ? ' · 代理指数' : ''}</span></div></td>
+        <td><div class="fund-cell"><span class="fname">${esc(p.name)}</span><span class="fcode">${esc(p.code)}<em class="plat-tag ${platCls}">${esc(p.platform_label || '')}</em>${p.index_proxy ? ' · 代理指数' : ''}${transit}</span></div></td>
         <td><span class="cat-tag"><span class="cat-dot" style="background:${color}"></span>${esc(p.label)}</span></td>
         <td class="nav-cell num">${p.unit != null ? p.unit.toFixed(4) : '—'}<small>${esc(p.nav_date || '—')}</small></td>
         <td class="num ${clsUpDown(p.daily_pct)}">${p.daily_pct != null ? fmtPct(p.daily_pct, true) : '—'}</td>
@@ -722,7 +746,8 @@ window.__BOOT__ = __BOOT_DATA__;
         <td class="num">${(w).toFixed(2)}%<span class="weight-bar"><i style="width:${Math.min(100, w * 4).toFixed(1)}%"></i></span></td>
       </tr>`;
     }).join('') || `<tr><td colspan="9"><div class="empty">没有匹配的基金</div></td></tr>`;
-    $('#holdingsCount').textContent = `显示 ${rows.length} / ${d.positions.length} 只 · 按${{ market_value: '市值', pnl: '盈亏', ret: '收益率', weight: '占比' }[key]}${dir === -1 ? '降序' : '升序'}`;
+    const pfLabel = pf !== 'all' ? ((d.platforms.find((p) => p.key === pf) || {}).label || pf) + ' · ' : '';
+    $('#holdingsCount').textContent = `${pfLabel}显示 ${rows.length} / ${d.positions.length} 只 · 按${{ market_value: '市值', pnl: '盈亏', ret: '收益率', weight: '占比' }[key]}${dir === -1 ? '降序' : '升序'}`;
     $$('.holdings th.sortable').forEach((th) => {
       const arrow = th.querySelector('.arrow');
       arrow.textContent = th.dataset.sort === key ? (dir === -1 ? '▼' : '▲') : '';
@@ -940,12 +965,14 @@ window.__BOOT__ = __BOOT_DATA__;
     document.body.classList.toggle('live', IS_LIVE);
     $('#navDate').textContent = d.dates.nav || '—';
     $('#evaDate').textContent = d.dates.eva || '—';
-    $('#heroSub').textContent = `数据生成于 ${d.generated_at} · 共 ${d.positions.length} 只持仓基金 · 报告日期 ${d.dates.report || '—'}`;
+    const platTxt = (d.platforms || []).map((p) => `${p.label} ${fmtMoney(p.value)} 元`).join(' / ');
+    $('#heroSub').textContent = `数据生成于 ${d.generated_at} · 共 ${d.positions.length} 只基金${platTxt ? ' · ' + platTxt : ''} · 报告日期 ${d.dates.report || '—'}`;
     $('#footMeta').textContent = `数据来源：天天基金（净值）· 蛋卷基金（指数估值）· 生成时间 ${d.generated_at}`;
     if (d.disclaimer) $('#footDisclaimer').textContent = d.disclaimer;
     renderKpis(d);
     renderAllocation(d);
     renderSignals(d);
+    renderPlatformChips(d);
     renderHoldings(d);
     renderDca(d);
     renderRadar(d);
@@ -1003,6 +1030,12 @@ window.__BOOT__ = __BOOT_DATA__;
   function bindEvents() {
     $$('#actions button').forEach((btn) => btn.addEventListener('click', () => runTask(btn.dataset.task)));
     $('#holdingSearch').addEventListener('input', (e) => { state.holdingsQuery = e.target.value; if (state.data) renderHoldings(state.data); });
+    $('#platformFilters').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-platform]');
+      if (!b) return;
+      state.platformFilter = b.dataset.platform;
+      if (state.data) { renderPlatformChips(state.data); renderHoldings(state.data); }
+    });
     $$('.holdings th.sortable').forEach((th) => th.addEventListener('click', () => {
       const k = th.dataset.sort;
       if (state.sort.key === k) state.sort.dir *= -1; else state.sort = { key: k, dir: -1 };

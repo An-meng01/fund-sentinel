@@ -18,6 +18,9 @@ class Position:
     pnl: float | None
     ret: float | None
     weight: float | None            # 占总市值比例
+    platform: str = "alipay"
+    platform_label: str = "支付宝"
+    in_transit: float = 0.0
 
     @property
     def est_value(self) -> float:
@@ -59,11 +62,14 @@ def portfolio_snapshot(db, cfg: Config) -> dict:
     navs = db.latest_nav_map()
     evas = db.latest_eva_map()
     labels = cfg.category_labels()
+    plabels = cfg.platform_labels()
     rows: list[Position] = []
     for h in cfg.holdings:
         n = navs.get(h.code)
         unit = n["unit"] if n else None
-        mv = round(h.shares * unit, 2) if unit is not None else None
+        in_transit = float(h.in_transit or 0.0)
+        # 市值 = 已确认份额 × 最新净值 + 在途金额（在途已扣款未确认份额，不随净值波动）
+        mv = round(h.shares * unit + in_transit, 2) if unit is not None else None
         pnl = round(mv - h.cost, 2) if mv is not None else None
         ret = (pnl / h.cost) if (pnl is not None and h.cost > 0) else None
         rows.append(
@@ -78,12 +84,29 @@ def portfolio_snapshot(db, cfg: Config) -> dict:
                 pnl=pnl,
                 ret=ret,
                 weight=None,
+                platform=h.platform or "alipay",
+                platform_label=plabels.get(h.platform or "alipay", h.platform or "alipay"),
+                in_transit=in_transit,
             )
         )
     total_value = round(sum(r.est_value for r in rows), 2)
     total_cost = round(sum(r.cost for r in rows), 2)
     for r in rows:
         r.weight = (r.est_value / total_value) if total_value else None
+
+    by_platform: dict[str, dict] = {}
+    for r in rows:
+        p = by_platform.setdefault(
+            r.platform, {"key": r.platform, "label": r.platform_label, "value": 0.0, "cost": 0.0, "pnl": 0.0, "count": 0}
+        )
+        p["value"] += r.est_value
+        p["cost"] += r.cost
+        p["pnl"] += r.pnl or 0.0
+        p["count"] += 1
+    for p in by_platform.values():
+        p["value"] = round(p["value"], 2)
+        p["cost"] = round(p["cost"], 2)
+        p["pnl"] = round(p["pnl"], 2)
 
     by_cat: dict[str, dict] = {}
     for r in rows:
@@ -115,5 +138,7 @@ def portfolio_snapshot(db, cfg: Config) -> dict:
         "total_pnl": round(total_value - total_cost, 2),
         "total_ret": (total_value / total_cost - 1.0) if total_cost else None,
         "by_category": by_cat,
+        "by_platform": by_platform,
+        "total_in_transit": round(sum(r.in_transit for r in rows), 2),
         "missing_nav": [r.holding.code for r in rows if r.unit is None],
     }
