@@ -283,6 +283,54 @@ class TestRules(unittest.TestCase):
         for needle in ["账户概览", "今日信号", "资产配置 vs 目标", "估值定投倍数", "持仓明细", "指数估值低位雷达", "测试免责声明", "沪深300", "定投 1.5x"]:
             self.assertIn(needle, md)
 
+    def test_multi_platform_and_in_transit(self):
+        from fundmon.calc import portfolio_snapshot
+        from fundmon.config import load_config as _load
+
+        holdings = [
+            {"code": "A1", "name": "支付宝债基", "category": "bond", "shares": 100, "cost": 100},
+            {"code": "T1", "name": "天天债基", "category": "bond", "platform": "tiantian", "shares": 100, "cost": 110, "in_transit": 20},
+            {"code": "T2", "name": "天天在途", "category": "bond", "platform": "tiantian", "shares": 0, "cost": 50, "in_transit": 50},
+        ]
+        db = make_env(self.tmp, holdings, [], targets={"bond": 1.0})
+        cfg = _load(self.tmp)
+        # 默认 platform 为 alipay；在途金额计入市值但不随净值波动
+        self.assertEqual([h.platform for h in cfg.holdings], ["alipay", "tiantian", "tiantian"])
+        self.assertEqual(cfg.platform_labels()["alipay"], "支付宝")
+        self.assertEqual(cfg.platform_labels()["tiantian"], "天天基金")
+
+        self._nav(db, "A1", [("2026-12-23", 1.0)])   # 100
+        self._nav(db, "T1", [("2026-12-23", 0.9)])   # 90 + 20 在途 = 110
+        self._nav(db, "T2", [("2026-12-23", 1.2)])   # 0 + 50 在途 = 50
+        snap = portfolio_snapshot(db, cfg)
+        self.assertEqual(snap["total_value"], 260.0)
+        self.assertEqual(snap["total_cost"], 260.0)
+        self.assertEqual(snap["total_in_transit"], 70.0)
+        by_code = {r.holding.code: r for r in snap["positions"]}
+        self.assertEqual(by_code["T1"].market_value, 110.0)
+        self.assertEqual(by_code["T1"].holding.shares, 100.0)
+        self.assertAlmostEqual(by_code["T1"].pnl, 0.0)
+        self.assertEqual(by_code["T2"].market_value, 50.0)
+        self.assertEqual(by_code["T2"].holding.shares, 0.0)
+        self.assertEqual(snap["by_platform"]["alipay"]["value"], 100.0)
+        self.assertEqual(snap["by_platform"]["tiantian"]["value"], 160.0)
+        self.assertEqual(snap["by_platform"]["tiantian"]["count"], 2)
+
+        day, md = build_report(db, cfg, date="2026-12-23")
+        self.assertEqual(day, "2026-12-23")
+        for needle in ["平台分布", "支付宝 100.00 元（1 只", "天天基金 160.00 元（2 只", "其中在途金额", "70.00 元", "天天基金（在途 50.00）", "| 平台 |"]:
+            self.assertIn(needle, md)
+
+        from fundmon.web import build_dashboard_data
+
+        data = build_dashboard_data(db, cfg, include_nav=False)
+        self.assertEqual(data["total"]["in_transit"], 70.0)
+        self.assertEqual([p["key"] for p in data["platforms"]], ["tiantian", "alipay"])
+        t2 = [p for p in data["positions"] if p["code"] == "T2"][0]
+        self.assertEqual(t2["platform"], "tiantian")
+        self.assertEqual(t2["platform_label"], "天天基金")
+        self.assertEqual(t2["in_transit"], 50.0)
+
 
 class TestWeb(unittest.TestCase):
     def setUp(self):
