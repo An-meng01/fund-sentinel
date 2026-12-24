@@ -34,7 +34,17 @@
        └──────────────▶ report.py（Markdown）◀─────┘
                               │
                         notify.py → 飞书 webhook（可选）
+
+       web.py（内置 ThreadingHTTPServer，127.0.0.1:8765）
+         ├── GET  /               单页前端 web/index.html（CSS/JS 内联，无 CDN）
+         ├── GET  /api/overview   组合快照 / 信号 / 定投倍数 / 雷达
+         ├── GET  /api/nav        某只基金近 N 日净值（走势图用）
+         └── POST /api/run        触发 update / check / report / daily
+                                   ↓ 复用 cli.cmd_* 与 rules.run_rules
+                                   └→ 同时刷新 reports/dashboard.html（离线快照）
 ```
+
+**前端选型**：不引入 React/Vite/Node 构建链，前端就是一个 `fundmon/web/index.html`（原生 JS + SVG/Canvas 图表，全部内联），由 Python 标准库直接托管。理由：本机即可运行、无 npm 依赖漂移、离线快照双击可看；若未来需要独立前端工程（React + FastAPI），现有 JSON 接口可以直接复用。
 
 **设计取舍**
 
@@ -114,7 +124,7 @@ gain < reset_below
 | v0.1（当前） | 抓取、存储、计算、5 规则、日报、雷达、飞书推送、单测 | 27 只基金全部入库；`daily` 一条龙可复跑；11 个单测通过 |
 | v0.2 | 历史信号回测 + 分位自建序列 | 给定 2024-2026 数据，输出每只基金的信号次数与情景收益，且不劣于"普通定投"基线 |
 | v0.3 | 交易明细导入 + 加仓预算分配器 | 上传支付宝交易明细 CSV 后自动更新 `shares/cost`，给出当月新增资金的分配表 |
-| v0.4 | 本地静态看板 | 浏览器打开 `reports/index.html` 即可看净值曲线、配置饼图、信号时间线 |
+| v0.4（已完成） | 本地 Web 看板 | `serve` 启动后浏览器可用；5 个 KPI、配置环形图、信号卡片、可排序持仓表、净值走势悬停、定投倍数、低位雷达、任务按钮；无控制台报错；13 个单测通过 |
 
 ## 8. 参考与借鉴
 

@@ -35,6 +35,7 @@
 | **账户概览** | 按最新净值计算每只基金市值、累计净投入成本、浮动盈亏与收益率；按五大类（债券 / A股宽基 / A股卫星 / 海外QDII / 黄金）汇总 |
 | **五类规则信号** | ① 估值定投倍数 ② 止盈阶梯（状态机） ③ 大类再平衡 ④ 回撤+估值加仓 ⑤ 单只仓位上限 |
 | **每日日报** | 生成 `reports/daily-YYYY-MM-DD.md`：账户概览、今日信号、配置 vs 目标、定投倍数表、持仓明细、低位指数雷达 |
+| **本地 Web 看板** | `python -m fundmon serve` 启动后浏览器打开 `http://127.0.0.1:8765/`：KPI、配置环形图、信号卡片、可排序/搜索持仓表、净值走势（悬停看每日净值）、定投倍数、低位雷达，页面上有「一键更新 / 抓净值 / 跑规则 / 生成报告」按钮，支持深色模式 |
 | **低位雷达** | 扫描全部指数，按 PE 分位从低到高排序；`--low` 只看低于低估阈值的，每天自动更新 |
 | **推送** | 可选：飞书自定义机器人 webhook（默认关闭，不填不发） |
 | **每日流水线** | `python -m fundmon daily` 一键完成 抓取 → 规则 → 报告 → 推送，适合挂 Windows 任务计划 |
@@ -83,9 +84,26 @@ python -m fundmon report      # 生成 reports/daily-YYYY-MM-DD.md
 python -m fundmon radar       # 打印 PE 分位最低的 12 个指数
 python -m fundmon radar --low # 只看低于低估阈值（默认 30%）的指数，最多 20 条
 python -m fundmon daily       # 一条龙：update → check → report → push
+python -m fundmon serve       # 启动本地 Web 看板并自动打开浏览器（127.0.0.1:8765）
+python -m fundmon dashboard   # 只生成离线快照 reports/dashboard.html（双击可看）
 ```
 
-`daily-2026-12-23.md` 包含的章节：
+### 3.3.1 Web 看板怎么用（不想碰终端就看这里）
+
+1. 双击 `E:\fund_platform\scripts\start_dashboard.bat`（会自动启动本地服务并弹出浏览器页面 `http://127.0.0.1:8765/`）；
+2. 页面右上角「一键更新」= 抓净值 → 跑规则 → 生成报告，约 30 秒；也有「抓净值 / 跑规则 / 生成报告」单步按钮；
+3. 看板内容：
+   - 顶部 5 个指标：总市值、累计净投入、浮动盈亏、今日信号数、低估指数数；
+   - 资产配置 vs 目标：环形图 + 每类占比条（竖线是目标位）+ 超配/低配/均衡标签；
+   - 今日信号：按规则着色，逐条显示对象、动作和完整提示语；
+   - 持仓明细：支持按名称/代码搜索，点击「市值 / 盈亏 / 收益率 / 占比」表头排序；
+   - 净值走势：下拉切换基金，3月/6月/1年/全部区间，鼠标悬停看某一天净值与涨跌；
+   - 估值定投倍数、低位指数雷达（可按「仅持仓相关 ★」筛选）；
+4. 每天 `daily` 跑完后同时刷新 `reports/dashboard.html`，不启动服务也能双击它看离线快照；
+5. 看板只监听本机 `127.0.0.1`，不对外网开放；关掉命令行窗口即停止服务；
+6. 不用 Node、不用 Docker、不用装任何前端依赖——前端是内联在 `fundmon/web/index.html` 里的原生 HTML/CSS/JS，后端是 Python 标准库的 `ThreadingHTTPServer`。
+
+### 3.3.2 Markdown 日报包含的章节
 
 1. 账户概览（总市值、累计净投入、浮盈亏、收益率、最好/最差基金）
 2. 今日信号（规则、对象、动作、具体提示语）
@@ -229,13 +247,16 @@ fund_platform/
 │   ├── radar.py             # 低位指数雷达
 │   ├── report.py            # Markdown 日报
 │   ├── notify.py            # 飞书推送
+│   ├── web.py               # 本地 Web 看板服务与 JSON 接口
+│   ├── web/index.html       # 单页前端（CSS/JS 全内联，无外部依赖）
 │   └── fetch/
 │       ├── eastmoney.py     # 天天基金净值
 │       └── danjuan.py       # 蛋卷指数估值
 ├── scripts/
 │   ├── daily.bat            # Windows 每日执行脚本
+│   ├── start_dashboard.bat  # 双击启动 Web 看板
 │   └── register_task.ps1    # 注册任务计划
-├── tests/test_core.py       # 11 个离线单元测试
+├── tests/test_core.py       # 13 个离线单元测试（含 Web 接口）
 ├── docs/DESIGN.md           # 设计与演进
 ├── data/, reports/, logs/   # 运行时生成（均不入库）
 ```
@@ -245,7 +266,7 @@ fund_platform/
 ## 8. 开发与测试
 
 ```powershell
-python -m unittest discover -s tests -v   # 11 个离线测试，不访问网络
+python -m unittest discover -s tests -v   # 13 个离线测试，不访问网络（含 Web 接口）
 python -m fundmon daily                   # 端到端跑一遍
 ```
 
@@ -260,7 +281,8 @@ SQLite 表：`nav`（净值）、`index_eva`（估值快照）、`signal`（信�
 - [ ] v0.2 指数分位自建历史序列（从每日快照计算滚动 5 年分位，降低对蛋卷分位口径的依赖）
 - [ ] v0.3 交易流水导入（CSV/支付宝账单）自动更新份额与成本，替代手改 YAML
 - [ ] v0.3 周报/月报汇总、加仓预算分配器（给定每月新增金额，按规则自动拆到各基金）
-- [ ] v0.4 Web 看板（本地静态页，不引入重后端）
+- [x] v0.4 本地 Web 看板（原生 HTML/CSS/JS + Python 内置 HTTP 服务，含离线静态快照，不引入重后端）
+- [ ] v0.5 前端增强：交易记录录入、预算分配可视化、历史报告在线浏览
 
 ---
 
