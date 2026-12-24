@@ -284,5 +284,116 @@ class TestRules(unittest.TestCase):
             self.assertIn(needle, md)
 
 
+class TestWeb(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        holdings = [{"code": "000001", "name": "宽基C", "category": "a_core", "shares": 100, "cost": 100, "tracked_index": "SH000300"}]
+        self.db = make_env(self.tmp, holdings, [default_dca_rule([{"index": "SH000300", "fund": "000001"}])], targets={"a_core": 1.0})
+        self.db.upsert_nav([("000001", "2026-12-22", 1.1, 1.1, 0.01), ("000001", "2026-12-23", 1.2, 1.2, 0.02)])
+        self.db.upsert_index_eva(
+            [
+                {"index_code": "SH000300", "date": "2026-12-23", "name": "沪深300", "pe": 12.0, "pb": 1.3, "pe_pct": 0.10, "pb_pct": 0.2, "dividend_yield": 0.02, "eva_type": "low", "source": "test"},
+                {"index_code": "SZ399975", "date": "2026-12-23", "name": "证券公司", "pe": 11.0, "pb": 1.1, "pe_pct": 0.01, "pb_pct": 0.05, "dividend_yield": 0.025, "eva_type": "low", "source": "test"},
+            ]
+        )
+        from fundmon.rules import run_rules
+
+        run_rules(self.db, load_config(self.tmp), "2026-12-23")
+
+    def tearDown(self):
+        close_dbs()
+        self._tmp.cleanup()
+
+    def test_dashboard_data_and_static_html(self):
+        from fundmon.config import load_config
+        from fundmon.web import BOOT_TOKEN, INDEX_FILE, build_dashboard_data, render_dashboard, write_dashboard_static
+
+        self.assertTrue(INDEX_FILE.exists(), "前端 index.html 应随包存在")
+        cfg = load_config(self.tmp)
+        data = build_dashboard_data(self.db, cfg, include_nav=True)
+        self.assertEqual(data["live"], False)
+        self.assertEqual(data["total"]["count"], 1)
+        self.assertAlmostEqual(data["total"]["value"], 120.0)
+        self.assertEqual(len(data["dca"]), 1)
+        self.assertEqual(data["dca"][0]["mult"], 1.5)
+        self.assertEqual(data["signals"][0]["action_label"], "定投 1.5x")
+        self.assertGreaterEqual(len(data["radar"]), 2)
+        self.assertEqual(data["radar"][0]["index_code"], "SZ399975")  # 分位最低排最前
+        self.assertEqual(len(data["nav_series"]["000001"]), 2)
+        self.assertIn("categories", data)
+        self.assertEqual(data["categories"][0]["status"], "均衡")
+
+        html = render_dashboard(data)
+        self.assertNotIn(BOOT_TOKEN, html)
+        self.assertIn("基金哨兵", html)
+        self.assertIn('"live":false', html.replace(" ", ""))
+        self.assertIn("1.5x", html)  # 嵌入的 boot 数据里带定投倍数
+
+        path = write_dashboard_static(self.db, cfg)
+        self.assertTrue(path.exists())
+        self.assertIn("window.__BOOT__ = ", path.read_text(encoding="utf-8"))
+
+        live_html = render_dashboard({"live": True})
+        self.assertIn('"live":true', live_html.replace(" ", ""))
+
+    def test_http_endpoints(self):
+        import json
+        import threading
+        import urllib.error
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+
+        from fundmon.web import make_handler
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.tmp))
+        port = httpd.server_address[1]
+        th = threading.Thread(target=httpd.serve_forever, daemon=True)
+        th.start()
+        base = f"http://127.0.0.1:{port}"
+        try:
+            with urllib.request.urlopen(base + "/", timeout=10) as r:
+                html = r.read().decode("utf-8")
+            self.assertIn("基金哨兵", html)
+            self.assertIn('"live":true', html.replace(" ", ""))
+
+            with urllib.request.urlopen(base + "/api/overview", timeout=10) as r:
+                ov = json.loads(r.read())
+            self.assertTrue(ov["ok"])
+            self.assertEqual(ov["data"]["total"]["count"], 1)
+            self.assertTrue(ov["data"]["live"])
+
+            with urllib.request.urlopen(base + "/api/nav?code=000001&days=60", timeout=10) as r:
+                nav = json.loads(r.read())
+            self.assertTrue(nav["ok"])
+            self.assertEqual(len(nav["series"]), 2)
+            self.assertEqual(nav["series"][-1]["d"], "2026-12-23")
+
+            # 不存在的基金 → 404
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(base + "/api/nav?code=999999", timeout=10)
+            self.assertEqual(ctx.exception.code, 404)
+
+            # 合法任务 report → 200 且 ok
+            req = urllib.request.Request(base + "/api/run", data=json.dumps({"task": "report"}).encode(), headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                res = json.loads(r.read())
+            self.assertTrue(res["ok"])
+            self.assertIn("daily-2026-12-23.md", res["message"])
+            self.assertTrue((self.tmp / "reports" / "dashboard.html").exists())
+
+            # 未知任务 → 400
+            req = urllib.request.Request(base + "/api/run", data=json.dumps({"task": "drop"}).encode(), headers={"Content-Type": "application/json"})
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req, timeout=10)
+            self.assertEqual(ctx.exception.code, 400)
+            body = json.loads(ctx.exception.read())
+            self.assertFalse(body["ok"])
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            th.join(timeout=5)
+
+
 if __name__ == "__main__":
     unittest.main()
