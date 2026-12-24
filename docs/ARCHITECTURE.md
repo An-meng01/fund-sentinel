@@ -1,7 +1,7 @@
 # 技术架构（ARCHITECTURE）
 
-> 当前版本：v0.10.1（技术审计修复：交易/状态一致性、配置与 Web 加固）
-> 说明：在 v0.8（交易账本与持仓重算）基础上，新增 `backend/dca.py`、`backend/strategy.py`、`dca_plan/dca_exec` 表、慢网格状态机与角色化策略
+> 当前版本：v0.11.0（逐只策略 2.0：画像/规则文本、自定义触发、预算与仓位上限；大类不再冻结单只策略）
+> 说明：在 v0.10（交易账本、定投、慢网格与顶部多页）基础上，`strategy.py` 扩展逐只策略字段与自定义触发引擎，`rules.py` 移除网格的大类超配阻断
 > 更新日期：2026-12-24
 > 相关文档：`DATABASE.md`、`API.md`、`DECISIONS.md`、`ARCHITECTURE_REVIEW.md`
 
@@ -172,7 +172,7 @@ fund_platform/
 ### 4.3.2 技术审计修复（v0.10.1）
 
 - **隐私**：`config/funds.example.yaml` 已替换为 5 只明显虚构的示例基金（代码 900001–900005，与真实配置零重叠）；旧 Git 历史中的历史版本需用户另行决定是否清理。
-- **网格状态机**：`rule_grid` 只有在未被大类超配、估值 ≥80%、同基金仓位上限拦截且实际发出买入提示后，才把档位加入 `open_levels`；被拦截的档位不会产生“幽灵卖出”。策略页 `build_strategies` 读取 `last_zone/open_levels`，同一档已触发后输出“已买入，等待反弹/已触发，不重复买入”，不再每日重复喊买。
+- **网格状态机（v0.10.1）**：`rule_grid` 只有在未被估值 ≥80%、同基金仓位上限等约束拦截且实际发出买入提示后，才把档位加入 `open_levels`；被拦截的档位不会产生“幽灵卖出”。策略页 `build_strategies` 读取 `last_zone/open_levels`，同一档已触发后输出“已买入，等待反弹/已触发，不重复买入”，不再每日重复喊买。（v0.11 起大类超配不再作为网格买入阻断项，见 4.3.3。）
 - **定投原子性**：`Database.transaction()` 把 `ledger.add_transaction` 与 `insert_dca_exec` 包在同一 `BEGIN IMMEDIATE` 事务中；`txn` 增加 `source/source_ref` 与 `(source, source_ref)` 唯一幂等索引（`dca:{plan_id}:{date}`），崩溃回滚后重跑只产生一笔流水。
 - **手动确认**：`_resolve_pending_buys` 按 FIFO 维护每笔买入剩余在途额，手动确认覆盖后更新派生 `pending`（全额确认后为 `False`，部分确认为剩余额对应的 `True`）。
 - **移除持仓**：`ledger.replay` 遇到不在当前 `funds.yaml` 的历史流水代码时以零期初重放，不阻断 `status/check/report/dashboard`；该归档基金不计入当前持仓与信号。
@@ -182,6 +182,14 @@ fund_platform/
 - **数据与 Web 加固**：蛋卷股息率固定按百分数转小数、MM-DD 跨年回退一年；东财净值解析支持多行与 `equityReturn="--"` 降级；雷达表缺失值输出 `—`；Web 限制请求体 1 MB、要求 JSON Content-Type、校验 Origin、500 只返回通用提示并写日志、非 loopback 启动警告；前端 KPI 副标题统一转义。
 - **工程化**：SQLite 启用 WAL/busy_timeout/foreign_keys，新增 `schema_migrations` 与部分新表 CHECK/外键；`pyproject.toml` 版本改为从 `backend.__version__` 动态读取（0.10.1）；`serve` 不再提前持有数据库连接。
 - **明确未做（保留为后续产品设计）**：建议/执行/成交三态分离与完整结构化信号重算、规则仲裁层、前端拆分为 `app.css/app.js` + 离线构建脚本；这些会改变交互与数据模型，已在路线图保留。
+
+### 4.3.3 逐只策略 2.0：自定义触发与预算（v0.11）
+
+- **自下而上优先**：每只基金在 `strategy.funds[code]` 中可写 `strategy / profile / thesis / indicators / buy_rule / sell_rule / exit_rule / budget_yuan / max_weight / triggers`；组合大类和 `category_targets` 只作为风险提示与再平衡参考，不再把单只基金预算清零。`rules.rule_grid` 删除 `cat_over` 买入阻断，网格买入只受估值、仓位上限与止盈冲突约束。
+- **触发引擎**：`_evaluate_trigger(s)` 支持 `nav_below`（回踩/跌破）、`nav_above`（站上）、`ma_above`（连续 `days` 日收盘价不低于 `ma` 日均线）。采用穿越/首次达标语义：静态净值条件只在穿越当天触发；均线条件只在连续站稳天数恰好等于 `days` 的当天触发，之后显示“已站稳（不追）”；避免每日重复建议。触发输出包含当前净值、参考位、距离、原始金额、预算约束后金额、`budget_blocked / budget_limited` 状态。
+- **预算与上限**：配置 `budget_yuan` 时预算占用按持仓成本计（剩余 = 预算 − 成本）；未配置时以 `max_weight × 总资产` 的当前市值作为预算口径。买入触发金额不超过剩余预算；同基金 A/C 合并权重超过 `max_weight` 时，在主动/核心/网格/黄金分支统一给出“超上限减仓”（按超出市值，不清仓）。
+- **分角色落地**：`active` 先判断超上限，再判断自定义卖/买触发；未触发时深回撤为“复核逻辑”，有自定义策略为“等待策略触发”，否则季度复核。`grid/core_value/gold` 有网格预算时保留慢网格；自定义卖出不覆盖网格卖出，自定义买入可覆盖持有/估值定投/暂停。`watch` 支持自定义买入触发（补至上限）。`bond` / `dca_limited` 仍不设网格，限购 QDII 只定投。
+- **展示**：策略卡显示策略预算/已用/剩余、触发条件 chip（买/卖、参考位、金额、状态、预算限制），并提供 `<details>` 展示基金画像、持仓逻辑、观察指标、买入/加仓、止盈/减仓、退出规则；日报也输出预算与剩余，并说明自定义触发口径。
 
 ### 4.4 离线快照（`dashboard` / `daily`）
 
@@ -193,9 +201,9 @@ fund_platform/
 - **`db.py`**：`SCHEMA` 九张表（`nav / index_eva / signal / rule_state / run_log / txn / dca_plan / dca_exec / schema_migrations`）；`Database` 支持上下文管理器、`transaction()` 事务上下文、WAL/busy_timeout 与 `_migrate()` 幂等补列（v0.10 `fee_rate`；v0.10.1 `txn.source/source_ref` + 唯一幂等索引与 `schema_migrations`）；`nav`/`index_eva` UPSERT；`signal` 唯一约束去重，`status='new'` 为当前有效，`superseded/archived` 不再展示；`rule_state` 存 `last_fired` 与 `state_json`；`txn` 提供 `insert_txn(..., fee_rate=0, source='manual', source_ref=None) / txn_by_source_ref / txns / void_txn / remove_txn`；`dca_plan / dca_exec` 提供计划 CRUD、执行记录与幂等查询；只读查询含 `nav_on_or_before / nav_on_or_after / nav_dates_between / has_any_nav`。
 - **`ledger.py`**：交易账本领域模块；`KINDS / KIND_LABELS / LedgerError / HoldingState`、`replay(holdings, txns)`、`_resolve_pending_buys`、`_resolved_replay`、`effective_holdings(db, cfg, today=None)`、`add_transaction(..., today=None) / list_transactions(limit, today) / void_transaction`。所有会计口径（移动加权成本、在途、自动确认、外扣法费率、已实现盈亏）集中在这里，其他模块不重复计算。
 - **`dca.py`**：定投计划领域模块；`FREQUENCIES / FREQUENCY_LABELS / DcaError / create_plan / update_plan / disable_plan / list_plans / plan_detail / apply_due_plans / active_daily_amounts`。到期写入一律调用 `ledger.add_transaction`（`shares=0` 的在途 `buy`），`dca_exec` 唯一约束保证幂等；交易日优先取库内净值日期，空库退化为周一至周五。
-- **`strategy.py`**：逐只策略领域模块（纯读取组装建议）；`ROLE_META / GRID_STATE_RULE / StrategyError / annualized_vol / fund_spec / holding_role / ref_date / new_grid_state / grid_step / zone_for / sell_trigger_nav / family_key / reset_grid_anchor / build_strategies`。网格锚点 `P0` 取 `anchor_date` 当日或之前最近净值，三档买入预算 20/30/50%，每档独立卖出；锚点复核需满 `review_days` 且上涨且估值不贵。`dca_limited` 强制不生成网格。
+- **`strategy.py`**：逐只策略领域模块（纯读取组装建议）；`ROLE_META / GRID_STATE_RULE / StrategyError / annualized_vol / fund_spec / holding_role / ref_date / new_grid_state / grid_step / zone_for / sell_trigger_nav / family_key / reset_grid_anchor / build_strategies`；v0.11 新增 `_unit_series / _ma_at / _evaluate_trigger / _evaluate_triggers`，输出逐只 `strategy_budget_yuan / budget_used_yuan / budget_remaining_yuan / budget_basis / profile / thesis / indicators / buy_rule / sell_rule / exit_rule / triggers`，并统一处理同基金合并超上限减仓。网格锚点 `P0` 取 `anchor_date` 当日或之前最近净值，三档买入预算 20/30/50%，每档独立卖出；锚点复核需满 `review_days` 且上涨且估值不贵。`dca_limited` 强制不生成网格。
 - **`calc.py`**：`portfolio_snapshot` 的持仓来源改为 `effective_holdings(db, cfg)`；`Position` 含 `market_value = shares × unit + in_transit`；`total_ret` 仅在 `total_cost > 0` 时计算，避免成本为负时收益率方向失真；新增 `valuation_score`（PE/PB 分位综合分）与 `rebalance_band`（5/25 带宽）。
-- **`rules.py`**：六个规则函数统一签名 `rule_xxx(db, cfg, rule, today, snap, out)`，注册在 `RULE_FUNCS`（`valuation_dca / grid / active_review / take_profit / rebalance / position_cap`）；内置冷却期检查与 `signal` 去重；止盈为状态机；`rule_grid` 维护 `rule_state.strategy_grid`（锚点、步长、未平仓档位、自动复核/重设历史）并生成 `grid_buy_lN / grid_sell_lN / grid_rebase` 信号；`rebalance` 使用 `calc.rebalance_band`；`position_cap` 按同基金 A/C 合并。
+- **`rules.py`**：六个规则函数统一签名 `rule_xxx(db, cfg, rule, today, snap, out)`，注册在 `RULE_FUNCS`（`valuation_dca / grid / active_review / take_profit / rebalance / position_cap`）；内置冷却期检查与 `signal` 去重；止盈为状态机；`rule_grid` 维护 `rule_state.strategy_grid`（锚点、步长、未平仓档位、自动复核/重设历史）并生成 `grid_buy_lN / grid_sell_lN / grid_rebase` 信号；v0.11 起网格买入不再因大类超配被阻断（只受估值、仓位上限与止盈冲突约束）；`rebalance` 使用 `calc.rebalance_band`；`position_cap` 按同基金 A/C 合并。
 - **`radar.py`**：读取最新 `index_eva` 快照，按 `pe_pct` 升序；标记是否被持仓 `tracked_index` 引用；可过滤 `max_percentile` 与 `exclude_types`。
 - **`presenters.py`**：纯展示辅助模块，无内部依赖；`RULE_NAMES / ACTION_LABELS / rule_name() / action_label() / signal_object()`；新增 `grid / active_review` 规则名与 `grid_buy_lN / grid_sell_lN / grid_rebase / active_review_drawdown / active_trim` 动作文案。`report.py`、`dashboard.py`、`notify.py` 对规则名、动作文案、信号对象只调用它。
 - **`report.py`**：生成中文 Markdown 日报（十章）：账户概览、最近操作记录、定投计划、今日信号、大类配置（5/25 带宽）、估值定投倍数（PE/PB 综合分）、逐只策略建议、持仓明细、低位雷达、口径说明与免责声明。
@@ -203,14 +211,14 @@ fund_platform/
 - **`dashboard.py`**：`build_dashboard_data(db, cfg, include_nav=False)`、`render_dashboard(boot)`、`write_dashboard_static(db, cfg)`；持有 `FRONTEND_DIR / INDEX_FILE / BOOT_TOKEN / NAV_POINTS_STATIC`，依赖 `presenters.py`、`strategy.py` 与 `frontend/index.html`；总览数据包含 `transactions / dca_plans / strategies / strategy_summary`。
 - **`tasks.py`**：`TASKS=("update","check","report","dca","daily")`、`_TASK_LOCK`、`run_update`、`run_dca`、`run_check`、`run_report`、`run_daily`、`run_task`、`apply_transaction`、`void_transaction`、`apply_dca_plan`、`update_dca_plan`、`disable_dca_plan`、`reset_grid_anchor`；CLI、Web API、计划任务共用的唯一流水线实现，只返回结构化结果，不打印。
 - **`web.py`**：仅 HTTP 传输层：`make_handler(root)` 与 `serve(...)`；路由调用 `dashboard`、`dca`、`strategy`、`tasks`；支持 `GET/POST/PATCH/DELETE` 定投接口与 `reset-anchor`，`_read_json` 校验请求体。
-- **`frontend/index.html`**：单文件自包含原生前端（无外部资源/构建链）；顶部吸顶导航用 hash 路由切换总览/持仓/策略/交易/定投五个展示页，卡片以 `data-page` 归属页面并由 CSS 显隐；包含 KPI、资产配置、信号、持仓表、净值 canvas、逐只策略、交易表单（含申购费率与自动确认展示）、定投计划；离线快照按 `live=false` 隐藏写入口与交易/定投标签。
+- **`frontend/index.html`**：单文件自包含原生前端（无外部资源/构建链）；顶部吸顶导航用 hash 路由切换总览/持仓/策略/交易/定投五个展示页，卡片以 `data-page` 归属页面并由 CSS 显隐；包含 KPI、资产配置、信号、持仓表、净值 canvas、逐只策略（策略卡显示预算/已用/剩余、触发条件 chip、可展开的画像/指标/规则文本）、交易表单（含申购费率与自动确认展示）、定投计划；离线快照按 `live=false` 隐藏写入口与交易/定投标签。
 - **`cli.py`**：10 个子命令：`update / report / check / dca / radar / push / daily / serve / dashboard / status`；只做参数解析、日志初始化与调用 `tasks`/`dashboard`/`radar`，并负责控制台输出。
 
 ## 6. 配置与运维
 
 - `config/settings.yaml`：`paths`、`valuation`（low/high 阈值）、`fetch`（timeout/retry/sleep/user_agent）、`radar`、`report`、`notify`、`log_dir`。
 - `config/rules.yaml`：六类规则开关、阈值、绑定关系（`valuation_dca.bindings` 把指数映射到主定投基金；`rebalance` 带宽由 5/25 算法计算）。
-- `config/strategy.yaml`：逐只角色、网格预算/步长、`anchor_date / review_days / risk_budget / limited_dca_codes`（模板 `config/strategy.example.yaml` 入库，真实配置忽略）。
+- **`config/strategy.yaml`**：逐只角色、网格预算/步长、逐只 `strategy / profile / thesis / indicators / buy_rule / sell_rule / exit_rule / budget_yuan / max_weight / triggers`、`anchor_date / review_days / risk_budget / limited_dca_codes`（模板 `config/strategy.example.yaml` 入库，真实配置忽略）；`config.py` 对新增字段与 trigger（`side/kind/ma/days/nav/amount_yuan/ratio/label`）做白名单与合法性校验。
 - `config/funds.yaml`：`category_labels`、`platform_labels`、`category_targets`、`holdings`、`watch_indices`。
 - 定时任务：Windows 计划任务 `FundSentinel` 每天 21:20 运行 `scripts/daily.bat`；注册脚本 `scripts/register_task.ps1`（UTF-8 BOM，避免 PowerShell 5.1 中文乱码）。
 - 看板入口：桌面快捷方式 `基金哨兵看板.lnk` → `scripts/start_dashboard.bat` → `python -m backend serve`。

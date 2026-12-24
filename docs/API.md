@@ -2,7 +2,7 @@
 
 > 更新日期：2026-12-24
 > 实现位置：`backend/web.py`（HTTP 传输）、`backend/dashboard.py`（视图数据与静态快照）、`backend/tasks.py`（任务编排）、`backend/cli.py`（命令行）
-> 适用版本：v0.10.1（在 v0.10 基础上加固 Web 请求体/Origin/错误响应，不改变业务接口字段）
+> 适用版本：v0.11.0（逐只策略 2.0：新增策略画像/规则文本、预算与仓位上限、`triggers[]` 自定义触发；接口路径不变）
 
 ## 1. HTTP 服务
 
@@ -88,7 +88,15 @@
        "platform": "alipay", "platform_label": "支付宝", "role": "grid", "role_label": "卫星网格",
        "strategy_name": "慢网格（锚点 P0 + 三档）", "action_kind": "buy", "action": "第1档买入",
        "amount_yuan": 100.0, "amount_pct": 0.01, "reason": "……", "detail": "……",
-       "buy_rule": "……", "sell_rule": "……", "weight": 0.02, "group_weight": 0.02, "max_weight": 0.05,
+       "buy_rule": "……", "sell_rule": "……", "exit_rule": "……",
+       "profile": "……", "thesis": "……", "indicators": ["MA60", "回撤"],
+       "triggers": [{"idx": 0, "side": "buy", "kind": "nav_below", "label": "回踩 0.90 买入",
+                      "ma": null, "days": null, "nav": 0.90, "threshold_nav": 0.90,
+                      "current_nav": 0.90, "distance_pct": 0.0, "triggered": true, "status": "已触发",
+                      "ratio": null, "amount_yuan": 100.0, "raw_amount_yuan": 100.0,
+                      "budget_limited": false, "budget_blocked": false}],
+       "strategy_budget_yuan": 500.0, "budget_used_yuan": 100.0, "budget_remaining_yuan": 400.0,
+       "budget_basis": "cost", "weight": 0.02, "group_weight": 0.02, "max_weight": 0.05,
        "vol": 0.21, "drawdown_250": -0.18, "nav": 0.90, "nav_date": "2026-01-05",
        "anchor": {"p0": 1.0, "date": "2026-01-02", "step": 0.10, "next_review": "2026-07-01",
                   "history": [{"date": "2026-01-02", "anchor": 1.0, "reason": "initial"}]},
@@ -135,7 +143,7 @@
 | `signals[]` | 当日信号（最新在前，最多 50 条）：规则 ID/中文名、动作码/中文标签、对象（基金 `名称（代码）` 或 `大类名称（大类）`）、完整提示；`rule_name / action_label / object` 由 `backend/presenters.py` 统一生成（`take_profit_tN` → `分批止盈（第 N 档）`） |
 | `dca[]` | `valuation_dca.bindings` 中每个指数对应的定投倍数行；`score` 为 PE/PB 综合分（`pe_pct`、`pb_pct` 的平均，缺一个时用另一个）；无估值时 `score=null, mult=null, label="暂无估值"`；`proxy=true` 表示代理指数 |
 | `dca_plans[]` | 定投计划（含已停用）；`active_from` 为首次自动执行起算日（登记次日与 `start_date` 较晚者；恢复后重置为恢复次日）；`exec_count/invested_amount` 只统计未撤销流水；`last_exec_date` 为最近一次有效执行日（无则为 `null`） |
-| `strategies[]` | 逐只策略建议（按动作优先级 sell→buy→dca→review→pause→hold 排序）：`code/name/category/role/role_label/strategy_name/action_kind/action/amount_yuan/amount_pct/reason/detail/buy_rule/sell_rule/weight/group_weight/max_weight/vol/drawdown_250/nav/nav_date/anchor/levels/grid_budget/dca/valuation/category_overweight/category_underweight`；`anchor` 为 `{p0, date, step, next_review, history}`（无网格为 `null`）；`levels[]` 每档 `{level, nav, drop_pct, ratio, amount_yuan, amount_pct, status}`（`status` 为中文状态如 等待/已买/已卖）；`dca` 为启用中的定投计划摘要（日投/月投折算与计划数）或无则 `null` |
+| `strategies[]` | 逐只策略建议（按动作优先级 sell→buy→dca→review→pause→hold 排序）：`code/name/category/role/role_label/strategy_name/action_kind/action/amount_yuan/amount_pct/reason/detail/buy_rule/sell_rule/exit_rule/profile/thesis/indicators/triggers/strategy_budget_yuan/budget_used_yuan/budget_remaining_yuan/budget_basis/weight/group_weight/max_weight/vol/drawdown_250/nav/nav_date/anchor/levels/grid_budget/dca/valuation/category_overweight/category_underweight`；`anchor` 为 `{p0, date, step, next_review, history}`（无网格为 `null`）；`levels[]` 每档 `{level, nav, drop_pct, ratio, amount_yuan, amount_pct, status}`（`status` 为中文状态如 等待/已买/已卖）；`dca` 为启用中的定投计划摘要（日投/月投折算与计划数）或无则 `null`；`triggers[]` 每项为自定义条件状态：`idx/side/kind/label/ma/days/nav/threshold_nav/current_nav/distance_pct/triggered/status/ratio/amount_yuan/raw_amount_yuan/budget_limited/budget_blocked`；`budget_basis` 为 `cost`（配置 `budget_yuan`，按持仓成本占用）或 `market_value`（未配置时以 `max_weight × 总资产` 的市值口径） |
 | `valuation`（行内） | 估值定投倍数章节/策略的估值信息：`index, index_name, pe_pct, pb_pct, composite`（综合分）, `mult, label`；无对应指数为 `null` |
 | `strategy_summary` | 逐只策略动作计数与建议买入/卖出金额合计（元） |
 | `radar[]` | 全部指数估值按 `pe_pct` 升序（最多 500 条用于前端过滤），`is_tracked` 表示与某只持仓的 `tracked_index` 关联 |
