@@ -3,6 +3,24 @@
 > 格式参考 Keep a Changelog；按版本倒序记录。提交哈希以 `git log` 为准。
 > 更新日期：2026-12-24
 
+## [v0.13.2] — 2026-12-24 — 仓位上限只提醒 + 显式预算口径 + 网格不再被上限阻断
+
+### Changed
+
+- **所有角色统一取消超上限自动减仓**：`backend/strategy.py` 删除 `core_value / grid / gold` 的自动“超上限减仓”分支；买入金额不再被 `max_weight` 截断，空间不足也不再转 `hold`。`max_weight` 只生成独立 `position_alert`（当前合并仓位、上限、超出权重与参考金额），不覆盖主结论、不阻断本基金自身买卖计划。
+- **预算口径简化**：只有显式 `budget_yuan` 才按持仓成本占用（`budget_basis="cost"`）；未配置时 `strategy_budget_yuan=None`、`budget_used_yuan=None`、`budget_remaining_yuan=None`、`budget_basis="none"`、`trigger_budget=inf`。`what_if` 支持预算字段为 `None`。
+- **网格规则同步**：`backend/rules.py` 的 `rule_grid` 删除 `max_weight`/全局 `position_cap` 的拦截与金额削减，只保留估值与止盈冲突约束；`position_cap` 规则继续独立提醒。`rule_active_review` 超上限动作码改为 `active_cap_alert`，文案明确“不等于减仓指令”。
+- **展示与文案**：`backend/presenters.py` 新增 `active_cap_alert` 标签（保留旧 `active_trim` 兼容历史信号）；前端预算不足提示改为“当前策略预算不足”；日报口径改为“仓位上限仅独立提醒，不阻断本基金自身计划”。
+- **引擎顺序**：`core_value`/无网格分支先执行自定义触发，再考虑默认估值定投；`active` 保持“自定义买卖 → 深回撤复核 → 等待/季审”。
+- **测试**：`tests/test_v012.py` 调整/新增用例：所有角色不再自动超限减仓、无 `budget_yuan` 时超额主动基金仍可买入且不被截断、`rule_grid` 超限仍买完整档位、`position_cap` 独立提醒；总 75 例通过。
+- **文档与版本**：`0.13.1 → 0.13.2`；同步 API、ARCHITECTURE、PRODUCT、DATABASE、README、DECISIONS D022、ROADMAP 与项目记忆。
+
+### Verified
+
+- `python -m unittest discover -s tests -q`：75 例全部通过；`node --check frontend/app.js`、`python -m compileall -q backend tests` 通过。
+- 真实配置只读 `build_strategies`：33 只策略全部成功；动作分布 `sell 2 / dca 4 / review 3 / pause 6 / hold 18`；`budget_basis` 为 `none:32 / cost:1`；018957 主结论“按计划等待触发”，买入 100 元触发 `budget_blocked=False`，收盘价 3.78% 超 2.60% 仅输出 `position_alert`，未自动减仓。
+- `reports/dashboard.html` 已重生成（约 705KB）；本地 8765 服务已重启并验证 `/api/overview` 200、5 条 `position_alert`、`budget_basis` 口径生效。
+
 ## [v0.13.1] — 2026-12-24 — 单只基金投资规划 + 仓位提醒 + 均线/触发价图
 
 ### Changed

@@ -1,7 +1,7 @@
 # 当前项目状态（CURRENT_STATE）
 
 > 最后更新：2026-12-24
-> 对应最新版本：v0.13.1 单只基金投资规划 + 均线/触发价可视化（详情页按“仓位提醒→当前判断→什么时候买/什么时候卖→买卖/退出/观察/逻辑/画像”展示；主动基金超上限只做 `position_alert`，不覆盖逐只买卖计划；SVG 叠加 MA20/MA60 与触发价虚线；72 个离线测试）；上一版为 v0.13.0 基金详情页（71 个测试），再前为 v0.12.0 组合分析/体检 + 数据状态 + 备份恢复 + 策略 what-if/仓位上限约束 + 前端拆分与分析页（69 个测试）。
+> 对应最新版本：v0.13.2 仓位上限仅提醒 + 显式预算口径 + 网格不再被上限阻断（所有角色取消超上限自动减仓；`max_weight` 只输出独立 `position_alert`，不截断/阻断买卖；未配置 `budget_yuan` 时 `budget_basis="none"`；75 个离线测试）；上一版为 v0.13.1 单只基金投资规划 + 均线/触发价可视化（72 个测试），再前为 v0.13.0 基金详情页（71 个测试）。
 > 维护要求：每次任务完成后更新本节状态、验证结果与最新提交。
 
 ## 1. 项目基本信息
@@ -14,7 +14,7 @@
 | Git 用户 | `An-meng01` / 邮箱见 git config |
 | Python | Python 3.13.16（要求 ≥ 3.10） |
 | 唯一第三方依赖 | `PyYAML>=6.0` |
-| 版本号 | `backend/__init__.py: __version__ = "0.13.1"`；`pyproject.toml` 动态读取该值（单一来源） |
+| 版本号 | `backend/__init__.py: __version__ = "0.13.2"`；`pyproject.toml` 动态读取该值（单一来源） |
 | 入口命令 | `python -m backend <command>`（`pip install -e .` 后另有 `fundmon` 控制台脚本） |
 | 前端入口 | `frontend/index.html` + `styles.css` + `app.js`（`backend/dashboard.py` 渲染时内联为单文件；`backend/web.py` 提供 HTTP 服务） |
 | 后端目录 | `backend/`（原 `fundmon/` 已整体迁移，旧目录已不存在） |
@@ -40,21 +40,21 @@
 
 大类占比（本机 2026-12-24 快照）：债券明显超配、A股卫星超配、海外QDII 在目标带内略低配、A股宽基低配、黄金低配；`category_targets` 仍为 40/20/8/22/10 草案，未改（具体数值见本地日报）。
 
-当前真实策略只读快照（2026-12-24，v0.13.1，真实库未写入）：33 只基金均有逐只策略建议；主动基金超上限只产生 `position_alert` 不再覆盖逐只买卖计划，018957 主结论为“按计划等待触发”；3 只限购 QDII 为 `dca_limited` 且无网格；主动基金不网格。动作分布/金额/预算以实时看板为准，不写入仓库文档。
+当前真实策略只读快照（2026-12-24，v0.13.2，真实库未写入）：33 只基金均有逐只策略建议；`max_weight` 对所有角色只产生独立 `position_alert`，不覆盖主结论、不自动减仓、不阻断/截断买入；未配置 `budget_yuan` 的基金 `budget_basis="none"`；018957 主结论为“按计划等待触发”；3 只限购 QDII 为 `dca_limited` 且无网格；主动基金不网格。动作分布/金额/预算以实时看板为准，不写入仓库文档。
 
-## 3. 架构与文档现状（v0.13.1 单只基金投资规划完成）
+## 3. 架构与文档现状（v0.13.2 仓位上限仅提醒完成）
 
 - `AGENTS.md`：用户提供的完整项目开发规范 + 本项目文档/目录地图。
-- `docs/`：`PRODUCT.md`、`ARCHITECTURE.md`、`DATABASE.md`、`API.md`、`DECISIONS.md`（D001–D021：D012 交易账本、D013 逐只策略与慢网格、D014 定投计划、D015 自动确认与费率、D016 顶部多展示页、D017 技术审计修复、D018 逐只策略 2.0、D019 ZFundPilot 借鉴与 v0.12 取舍、D020 基金详情页与 v0.13 子路由、D021 单只基金投资规划与均线/触发价可视化）、`ROADMAP.md`（v0.13.1 已完成，回测顺延 v0.14、资金规划顺延 v0.15）、`ARCHITECTURE_REVIEW.md`（含 v0.10 复查）。
+- `docs/`：`PRODUCT.md`、`ARCHITECTURE.md`、`DATABASE.md`、`API.md`、`DECISIONS.md`（D001–D022：D012 交易账本、D013 逐只策略与慢网格、D014 定投计划、D015 自动确认与费率、D016 顶部多展示页、D017 技术审计修复、D018 逐只策略 2.0、D019 ZFundPilot 借鉴与 v0.12 取舍、D020 基金详情页与 v0.13 子路由、D021 单只基金投资规划与均线/触发价可视化、D022 仓位上限彻底降级为独立提醒与显式预算口径）、`ROADMAP.md`（v0.13.2 已完成，回测顺延 v0.14、资金规划顺延 v0.15）、`ARCHITECTURE_REVIEW.md`（含 v0.10 复查）。
 - `project-memory/`：本文件、`TASKS.md`、`CHANGELOG.md`、`HANDOFF.md`。
 - 代码结构（v0.9 新增策略与定投两个领域模块，v0.11 扩展策略引擎）：
   - `backend/ledger.py`：交易账本唯一实现（流水重放、有效持仓、移动加权成本、在途、已实现盈亏、校验、软删除撤销）；v0.10 新增 `_resolve_pending_buys / _resolved_replay`：昨日及更早未确认买入按申请日或下一交易日首个有效净值动态确认份额，手动确认优先且不重复计，支持外扣法 `fee_rate`。
   - `backend/db.py`：`_migrate()` 幂等为 `txn` 补 `fee_rate` 列；新增 `nav_on_or_after(code, date, end)`。
   - `backend/dca.py`：定投计划领域模块（CRUD、交易日判定、到期写入在途买入流水、幂等执行 `dca_exec`、活跃日投汇总）。
-  - `backend/strategy.py`：逐只策略领域模块（7 种角色、慢网格锚点/步长/三档、风险预算、主动复核、锚点保护与历史）；v0.11 新增 `_unit_series / _ma_at / _evaluate_trigger / _evaluate_triggers`，输出逐只 `strategy_budget_yuan / budget_used_yuan / budget_remaining_yuan / budget_basis / profile / thesis / indicators / buy_rule / sell_rule / exit_rule / triggers`；v0.13.1 主动基金超 `max_weight` 只输出 `position_alert`，不覆盖逐只计划；每条 trigger 增加 `plan_text`。
+  - `backend/strategy.py`：逐只策略领域模块（7 种角色、慢网格锚点/步长/三档、风险预算、主动复核、锚点保护与历史）；v0.11 新增 `_unit_series / _ma_at / _evaluate_trigger / _evaluate_triggers`，输出逐只 `strategy_budget_yuan / budget_used_yuan / budget_remaining_yuan / budget_basis / profile / thesis / indicators / buy_rule / sell_rule / exit_rule / triggers`；v0.13.1 起主动基金超 `max_weight` 只输出 `position_alert` 并新增 `plan_text`；v0.13.2 所有角色统一取消自动超限减仓与买入截断，`max_weight` 只输出独立 `position_alert`，未配置 `budget_yuan` 时 `budget_basis="none"`。
   - `backend/config.py`：v0.11 扩展 `_ALLOWED_STRATEGY_FIELDS`（新增 `strategy/profile/thesis/indicators/buy_rule/sell_rule/exit_rule/budget_yuan/triggers`）与 `_ALLOWED_TRIGGER_FIELDS / _ALLOWED_MA` 校验；买入 trigger 必填 `amount_yuan`，卖出 `amount_yuan` 与 `ratio` 二选一。
-  - `backend/rules.py`：六类规则（`valuation_dca` 用 PE/PB 综合分仅 `core_value`、`grid` 状态机、`active_review`、`take_profit`、`rebalance` 5/25 带宽、`position_cap` A/C 合并），删除旧 `drawdown_buy`；v0.11 移除 `rule_grid` 的 `cat_over` 买入阻断。
-  - `backend/presenters.py`：信号展示唯一来源（新增网格/主动复核规则与动作文案）。
+  - `backend/rules.py`：六类规则（`valuation_dca` 用 PE/PB 综合分仅 `core_value`、`grid` 状态机、`active_review`、`take_profit`、`rebalance` 5/25 带宽、`position_cap` A/C 合并），删除旧 `drawdown_buy`；v0.11 移除 `rule_grid` 的 `cat_over` 买入阻断；v0.13.2 起 `rule_grid` 不再按 `max_weight` 拦截/削减档位，`active_review` 超上限动作为 `active_cap_alert` 提醒。
+  - `backend/presenters.py`：信号展示唯一来源（新增网格/主动复核规则与动作文案；v0.13.2 新增 `active_cap_alert` 标签，保留旧 `active_trim` 兼容历史信号）。
   - `backend/dashboard.py`：看板数据组装新增 `dca_plans / strategies / strategy_summary`，静态快照仍全内嵌。
   - `backend/tasks.py`：任务编排唯一实现（`TASKS` 增加 `dca`，daily = update→dca→check→report→push；新增定投增改停与重设锚点任务封装）。
   - `backend/web.py` 只保留 HTTP 传输层，新增 `/api/dca-plans` GET/POST/PATCH/DELETE 与 `/api/strategy/reset-anchor`；`cli.py` 新增 `dca` 子命令。
@@ -62,8 +62,8 @@
   - `backend/analytics.py`：`xirr / build_concentration / build_account_summary / build_health / build_analytics`，只用标准库；当前持仓权重每日再平衡模拟曲线（剔除在途、覆盖率 ≥80%、120 点采样）、6m/1y/3y 指标、集中度/A+C 合并、账本 XIRR（不足 30 天不硬算）、四维体检。
   - `backend/status.py`：`build_data_status`，净值/估值/任务/报告/待确认/备份状态，输出 `overall/items/issues`，纯只读。
   - `backend/backup.py`：`create_backup / inspect_backup / restore_backup`，SQLite 一致性快照 + 配置 zip + sha256 manifest；恢复前校验并自动 `pre-restore` 备份、原子替换；CLI `backup / restore` 与 `GET /api/backup`。
-  - `backend/strategy.py` / `rules.py`：v0.12 策略买入受同基金合并 `max_weight` 剩余空间约束（空间 <1 元转持有说明），逐只输出 `what_if`；`rule_grid` 逐只 `max_weight` 优先于全局 `position_cap`，按剩余空间部分买入，无空间不建档不产生幽灵卖出。
-- 代码目录：`backend/`（23 个 .py，含 `fetch/`，新增 `analytics.py / status.py / backup.py`）、`frontend/{index.html,styles.css,app.js}`（0 外部 URL）、`tests/test_core.py`（51 例）+ `tests/test_v012.py`（18 例）+ `tests/test_v013.py`（2 例，共 71 例）、`scripts/`、`config/`。
+  - `backend/strategy.py` / `rules.py`：v0.13.2 起买入金额只受显式 `budget_yuan` 成本预算约束，未配置预算时不再用 `max_weight` 推导或截断；`max_weight` 只生成独立 `position_alert`；`rule_grid` 不再按上限拦截/削减档位；逐只仍输出 `what_if`。
+- 代码目录：`backend/`（23 个 .py，含 `fetch/`，新增 `analytics.py / status.py / backup.py`）、`frontend/{index.html,styles.css,app.js}`（0 外部 URL）、`tests/test_core.py`（51 例）+ `tests/test_v012.py`（22 例）+ `tests/test_v013.py`（2 例，共 75 例）、`scripts/`、`config/`。
 - 计划任务 `FundSentinel`：每天 21:20 执行 `E:\fund_platform\scripts\daily.bat`（`python -m backend daily`，无需重新注册）。
 - 桌面快捷方式 `基金哨兵看板.lnk` → `scripts/start_dashboard.bat`（`python -m backend serve`）。
 - 看板本地服务：以实际运行状态为准（`python -m backend serve`，端口 8765）；v0.13 是纯前端文件改动，`render_dashboard` 每次请求读取 `frontend/`，现有服务无需重启即可返回新页面（刷新强制缓存即可）；静态快照需 `python -m backend dashboard` 重新生成。
@@ -72,7 +72,7 @@
 
 ```powershell
 Set-Location E:\fund_platform
-python -m unittest discover -s tests -v    # 71 个离线测试
+python -m unittest discover -s tests -v    # 75 个离线测试
 python -m backend status                   # 配置/数据库/持仓概况
 python -m backend update                   # 抓净值 + 估值（约 40 秒，需外网）
 python -m backend check                    # 跑规则
@@ -82,6 +82,11 @@ python -m backend backup                   # 备份数据库+本地配置到 bac
 python -m backend restore <zip> --yes      # 校验并恢复（自动 pre-restore 备份）
 python -m backend serve                    # 本地看板 127.0.0.1:8765
 ```
+
+本轮 v0.13.2 验证（2026-12-24）：
+- `python -m unittest discover -s tests -q`：75 个用例全部通过（约 10 秒）；新增/调整覆盖：所有角色超 `max_weight` 不再自动减仓、无 `budget_yuan` 时 `budget_basis="none"` 且触发不被截断、`rule_grid` 超限仍按完整档位买入、`position_cap` 独立提醒、`active_cap_alert` 标签；`node --check frontend/app.js`、`python -m compileall -q backend tests` 通过。
+- 文档同步：API `budget_basis`/`position_alert`、ARCHITECTURE 预算/网格口径、PRODUCT 自定义触发与仓位上限、DATABASE 动作码、README、DECISIONS D022、ROADMAP 与项目记忆。
+- 下一步（另项）：重算目标配置（1 万元债基安全垫、长期账户约 -25% 回撤）与 14 只行业主题基金清理筛选，待用户确认后再改 `config/funds.yaml` / 本地策略。
 
 本轮 v0.13.0 实际验证（2026-12-24）：
 - `python -m unittest discover -s tests -q`：71 个用例全部通过（51 + 18 + 2 新，约 9.2 秒）；`tests/test_v013.py` 覆盖详情页壳/入口/处理函数标记与详情所需 boot 字段（画像/逻辑/指标/买卖退出规则/what-if/自定义触发状态）。
