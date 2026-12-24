@@ -2,8 +2,12 @@
 
 口径：
 - 期初持仓来自 config/funds.yaml（shares / cost / in_transit），账本不修改 YAML。
-- buy      加仓/买入：金额=实际支付（含费用）。填了确认份额（或金额+确认净值）则份额增加、成本增加；
-           未填份额则整笔记为在途（in_transit += 金额，同时计入成本）。
+- buy      加仓/买入：金额=实际支付（含费用），fee_rate 为小数申购费率（0.0015 = 0.15%），按外扣法
+           净申购金额 = 金额 / (1 + 费率)。填了确认份额（或金额+确认净值）则份额增加、成本增加；
+           未填份额则先记在途（in_transit += 金额，同时计入成本）。
+- 自动确认  未确认买入（日期早于今天）若能在净值表找到「交易日当日或之后首个交易日」的单位净值，
+           则按该净值自动确认份额（不改写原始流水，读取时动态推导）；今天的买入、尚无净值的买入、
+           已用手动在途确认覆盖过的批次保持/按原流水处理，避免重复确认。
 - confirm  在途确认：amount 为本次确认的在途金额（从 in_transit 扣除），shares 为确认份额；成本不变。
 - sell     止盈/卖出：按移动加权平均成本减少持仓成本（仅已确认份额，不含在途）；
            金额可选，为实际到手金额，用于计算已实现盈亏。
@@ -49,6 +53,24 @@ def _base_states(holdings: list[Holding]) -> dict[str, HoldingState]:
         h.code: HoldingState(shares=float(h.shares or 0.0), cost=float(h.cost or 0.0), in_transit=float(h.in_transit or 0.0))
         for h in holdings
     }
+
+
+def _today_str(today: str | None = None) -> str:
+    return today or datetime.now().strftime("%Y-%m-%d")
+
+
+def _row_value(row: Any, key: str, default: Any = None) -> Any:
+    if isinstance(row, dict):
+        return row.get(key, default)
+    try:
+        return row[key]
+    except (KeyError, IndexError, TypeError):
+        return default
+
+
+def _net_amount(amount: float, fee_rate: float) -> float:
+    """外扣法：净申购金额 = 申购金额 / (1 + 申购费率)。"""
+    return amount / (1.0 + fee_rate) if fee_rate > 0 else amount
 
 
 def replay(holdings: list[Holding], txns: list) -> tuple[dict[str, HoldingState], dict[int, dict]]:
@@ -109,12 +131,84 @@ def replay(holdings: list[Holding], txns: list) -> tuple[dict[str, HoldingState]
     return states, meta
 
 
-def effective_holdings(db: Database, cfg: Config) -> list[Holding]:
+def _resolve_pending_buys(db: Database, rows: list, today: str) -> tuple[list, dict[int, dict]]:
+    """把“日期早于今天、尚未确认、净值已出炉”的买入转成有效确认份额（不改数据库）。
+
+    - 匹配交易日：取交易申请日 T 当日或之后首个有效单位净值，且不超过 today；
+      非交易日/节假日自然顺延到下一交易日，QDII 净值未出时继续留在在途。
+    - 若后续已有手动 confirm 流水，先按先进先出消耗在途买入批次；被手动确认触及的批次
+      不再自动确认，避免“手动确认 + 自动确认”重复计份额或让在途变成负数。
+    """
+    ordered = sorted(rows, key=lambda r: (str(r["date"]), int(r["id"])))
+    lots_by_code: dict[str, list[dict]] = {}
+    lots_by_id: dict[int, dict] = {}
+    for row in ordered:
+        code = str(row["code"])
+        kind = str(row["kind"])
+        amount = float(row["amount"] or 0.0)
+        if kind == "buy" and float(row["shares"] or 0.0) <= 0 and amount > 0:
+            lot = {"id": int(row["id"]), "left": amount, "touched": False}
+            lots_by_code.setdefault(code, []).append(lot)
+            lots_by_id[lot["id"]] = lot
+        elif kind == "confirm" and amount > 0:
+            remain = amount
+            for lot in lots_by_code.get(code, []):
+                if remain <= _EPS:
+                    break
+                if lot["left"] <= _EPS:
+                    continue
+                take = min(lot["left"], remain)
+                lot["left"] -= take
+                remain -= take
+                lot["touched"] = True
+
+    resolved: list = []
+    auto_meta: dict[int, dict] = {}
+    for row in ordered:
+        rid = int(row["id"])
+        lot = lots_by_id.get(rid)
+        if lot is not None and not lot["touched"] and str(row["date"]) < today:
+            nav = db.nav_on_or_after(str(row["code"]), str(row["date"]), today)
+            if nav is not None:
+                unit = float(nav["unit"] or 0.0)
+                rate = float(_row_value(row, "fee_rate", 0.0) or 0.0)
+                if unit > 0 and 0.0 <= rate < 1.0:
+                    done_shares = round(_net_amount(float(row["amount"] or 0.0), rate) / unit, 4)
+                    if done_shares > 0:
+                        copy = dict(row)
+                        copy["shares"] = done_shares
+                        copy["price"] = unit
+                        resolved.append(copy)
+                        auto_meta[rid] = {
+                            "auto_confirmed": True,
+                            "confirm_nav": unit,
+                            "confirm_nav_date": str(nav["date"]),
+                        }
+                        continue
+        resolved.append(row)
+    return resolved, auto_meta
+
+
+def _resolved_replay(
+    db: Database, holdings: list[Holding], rows: list, today: str | None = None
+) -> tuple[dict[str, HoldingState], dict[int, dict]]:
+    if not rows:
+        return _base_states(holdings), {}
+    resolved, auto_meta = _resolve_pending_buys(db, rows, _today_str(today))
+    states, meta = replay(holdings, resolved)
+    for rid, extra in auto_meta.items():
+        entry = meta.setdefault(rid, {})
+        entry.update(extra)
+        entry["pending"] = False
+    return states, meta
+
+
+def effective_holdings(db: Database, cfg: Config, today: str | None = None) -> list[Holding]:
     """返回叠加全部有效流水后的当前持仓副本（不修改 cfg.holdings / funds.yaml）。"""
     txns = db.txns(active_only=True)
     if not txns:
         return list(cfg.holdings)
-    states, _ = replay(cfg.holdings, txns)
+    states, _ = _resolved_replay(db, cfg.holdings, txns, today)
     out: list[Holding] = []
     for h in cfg.holdings:
         st = states[h.code]
@@ -129,8 +223,8 @@ def effective_holdings(db: Database, cfg: Config) -> list[Holding]:
     return out
 
 
-def _effective_map(db: Database, cfg: Config) -> dict[str, Holding]:
-    return {h.code: h for h in effective_holdings(db, cfg)}
+def _effective_map(db: Database, cfg: Config, today: str | None = None) -> dict[str, Holding]:
+    return {h.code: h for h in effective_holdings(db, cfg, today)}
 
 
 def _number(value: Any, label: str, required: bool = False) -> float | None:
@@ -175,6 +269,7 @@ def add_transaction(db: Database, cfg: Config, payload: dict, today: str | None 
     """
     if not isinstance(payload, dict):
         raise LedgerError("请求体必须是 JSON 对象")
+    day = _today_str(today)
     hmap = cfg.holding_map()
     code = str(payload.get("code") or "").strip()
     if code not in hmap:
@@ -182,11 +277,12 @@ def add_transaction(db: Database, cfg: Config, payload: dict, today: str | None 
     kind = str(payload.get("kind") or "").strip()
     if kind not in KINDS:
         raise LedgerError(f"未知操作类型：{kind or '（空）'}")
-    date = _parse_date(payload.get("date"), today)
+    date = _parse_date(payload.get("date"), day)
 
     amount = _number(payload.get("amount"), "金额") or 0.0
     shares = _number(payload.get("shares"), "份额") or 0.0
     price = _number(payload.get("price"), "确认净值")
+    fee_rate = _number(payload.get("fee_rate"), "申购费率") or 0.0
     note_raw = payload.get("note")
     if note_raw is None:
         note = ""
@@ -203,18 +299,33 @@ def add_transaction(db: Database, cfg: Config, payload: dict, today: str | None 
         raise LedgerError("份额不能为负数")
     if price is not None and price <= 0:
         raise LedgerError("确认净值必须大于 0")
+    if fee_rate < 0:
+        raise LedgerError("申购费率不能为负数")
+    if fee_rate >= 1:
+        raise LedgerError("申购费率应小于 100%（请用小数，如 0.0015 表示 0.15%）")
+    if kind != "buy":
+        fee_rate = 0.0
     amount = round(amount, 2)
     shares = round(shares, 4)
+    fee_rate = round(fee_rate, 6)
 
     txns = db.txns(active_only=True)
-    states, _ = replay(cfg.holdings, txns)
+    if kind == "confirm":
+        # 在途确认可覆盖“本可自动确认”的买入批次：先用原始流水看在途余额，
+        # 若历史流水已依赖自动确认份额导致原始重放失败，再退回动态重放。
+        try:
+            states, _ = replay(cfg.holdings, txns)
+        except LedgerError:
+            states, _ = _resolved_replay(db, cfg.holdings, txns, day)
+    else:
+        states, _ = _resolved_replay(db, cfg.holdings, txns, day)
     st = states[code]
 
     if kind == "buy":
         if amount <= 0:
             raise LedgerError("加仓/买入金额必须大于 0")
         if shares <= 0 and price:
-            shares = round(amount / price, 4)
+            shares = round(_net_amount(amount, fee_rate) / price, 4)
     elif kind == "confirm":
         if amount <= 0:
             raise LedgerError("在途确认金额必须大于 0")
@@ -252,40 +363,62 @@ def add_transaction(db: Database, cfg: Config, payload: dict, today: str | None 
 
     # 归一化后的字段先做一次完整重放校验，确保新流水不会让账本失效。
     next_id = max([int(r["id"]) for r in txns] + [0]) + 1
-    candidate = {"id": next_id, "date": date, "code": code, "kind": kind, "amount": amount, "shares": shares}
-    replay(cfg.holdings, list(txns) + [candidate])
+    candidate = {
+        "id": next_id, "date": date, "code": code, "kind": kind,
+        "amount": amount, "shares": shares, "price": price, "fee_rate": fee_rate,
+    }
+    _resolved_replay(db, cfg.holdings, list(txns) + [candidate], day)
 
-    txn_id = db.insert_txn(date=date, code=code, kind=kind, amount=amount, shares=shares, price=price, note=note)
+    txn_id = db.insert_txn(
+        date=date, code=code, kind=kind, amount=amount, shares=shares, price=price,
+        fee_rate=fee_rate, note=note,
+    )
     try:
-        latest = list_transactions(db, cfg, limit=1)
+        all_txns = list_transactions(db, cfg, limit=None, today=day)
     except Exception:
         db.remove_txn(txn_id)
         raise
-    txn = next((t for t in latest if t["id"] == txn_id), latest[0] if latest else None)
-    eff = _effective_map(db, cfg)[code]
+    txn = next((t for t in all_txns if t["id"] == txn_id), None)
+    if txn is None:
+        db.remove_txn(txn_id)
+        raise LedgerError("写入交易流水后未能回读，已回滚")
+    eff = _effective_map(db, cfg, today=day)[code]
     return {
         "transaction": txn,
         "holding": {"code": code, "shares": eff.shares, "cost": eff.cost, "in_transit": eff.in_transit},
     }
 
 
-def list_transactions(db: Database, cfg: Config, limit: int = 30) -> list[dict]:
-    """返回最近的交易流水（按日期、id 倒序），附带已实现盈亏与在途标记。"""
+def list_transactions(db: Database, cfg: Config, limit: int | None = 30, today: str | None = None) -> list[dict]:
+    """返回最近的交易流水（按日期、id 倒序），附带已实现盈亏、自动确认与在途标记。"""
     rows = db.txns(active_only=True)
     if not rows:
         return []
-    states, meta = replay(cfg.holdings, rows)
+    day = _today_str(today)
+    resolved, auto_meta = _resolve_pending_buys(db, rows, day)
+    _, meta = replay(cfg.holdings, resolved)
+    for rid, extra in auto_meta.items():
+        entry = meta.setdefault(rid, {})
+        entry.update(extra)
+        entry["pending"] = False
+    resolved_by_id = {int(r["id"]): r for r in resolved}
     hmap = cfg.holding_map()
     plabels = cfg.platform_labels()
+    max_items = None if limit is None else max(1, int(limit))
     out: list[dict] = []
     for row in reversed(sorted(rows, key=lambda r: (str(r["date"]), int(r["id"])))):
-        if len(out) >= max(1, int(limit)):
+        if max_items is not None and len(out) >= max_items:
             break
+        rid = int(row["id"])
         h = hmap.get(row["code"])
-        m = meta.get(int(row["id"]), {})
+        m = meta.get(rid, {})
+        eff_row = resolved_by_id.get(rid, row)
+        amount_val = round(float(row["amount"] or 0.0), 2)
+        rate = round(float(_row_value(row, "fee_rate", 0.0) or 0.0), 6)
+        auto = rid in auto_meta
         out.append(
             {
-                "id": int(row["id"]),
+                "id": rid,
                 "date": row["date"],
                 "code": row["code"],
                 "name": h.name if h else row["code"],
@@ -293,12 +426,17 @@ def list_transactions(db: Database, cfg: Config, limit: int = 30) -> list[dict]:
                 "platform_label": plabels.get(h.platform, h.platform) if h else "",
                 "kind": row["kind"],
                 "kind_label": KIND_LABELS.get(row["kind"], row["kind"]),
-                "amount": round(float(row["amount"] or 0.0), 2),
-                "shares": round(float(row["shares"] or 0.0), 6),
-                "price": row["price"],
+                "amount": amount_val,
+                "shares": round(float(eff_row["shares"] or 0.0), 6),
+                "price": eff_row["price"],
+                "fee_rate": rate,
+                "fee": round(amount_val - _net_amount(amount_val, rate), 2) if row["kind"] == "buy" else 0.0,
                 "note": row["note"] or "",
                 "realized_pnl": m.get("realized_pnl"),
                 "pending": bool(m.get("pending")),
+                "auto_confirmed": auto,
+                "confirm_nav": auto_meta.get(rid, {}).get("confirm_nav"),
+                "confirm_nav_date": auto_meta.get(rid, {}).get("confirm_nav_date"),
                 "created_at": row["created_at"],
             }
         )
@@ -313,7 +451,7 @@ def void_transaction(db: Database, cfg: Config, txn_id: int) -> dict:
         raise LedgerError("未找到该操作记录（可能已撤销）")
     remaining = [r for r in rows if int(r["id"]) != int(txn_id)]
     try:
-        replay(cfg.holdings, remaining)
+        _resolved_replay(db, cfg.holdings, remaining)
     except LedgerError as exc:
         raise LedgerError(f"无法撤销：撤销后会导致后续交易份额不足（{exc}）") from exc
     db.void_txn(int(txn_id))

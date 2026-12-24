@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS txn (
     amount REAL NOT NULL DEFAULT 0,
     shares REAL NOT NULL DEFAULT 0,
     price REAL,
+    fee_rate REAL NOT NULL DEFAULT 0,
     note TEXT NOT NULL DEFAULT '',
     voided INTEGER NOT NULL DEFAULT 0,
     voided_at TEXT,
@@ -113,7 +114,14 @@ class Database:
         self.conn = sqlite3.connect(str(self.path))
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
+        self._migrate()
         self.conn.commit()
+
+    def _migrate(self) -> None:
+        """幂等增量迁移：只做加列等安全变更，不改写历史数据。"""
+        cols = {str(r["name"]) for r in self.conn.execute("PRAGMA table_info(txn)").fetchall()}
+        if "fee_rate" not in cols:
+            self.conn.execute("ALTER TABLE txn ADD COLUMN fee_rate REAL NOT NULL DEFAULT 0")
 
     def close(self) -> None:
         self.conn.close()
@@ -163,6 +171,16 @@ class Database:
             "SELECT * FROM nav WHERE code=? AND unit IS NOT NULL AND date<=? ORDER BY date DESC LIMIT 1",
             (code, date),
         ).fetchone()
+
+    def nav_on_or_after(self, code: str, date: str, end: str | None = None) -> sqlite3.Row | None:
+        """返回 date 当日或之后首个有效单位净值（可限制不超过 end），用于 T 日买入确认。"""
+        sql = "SELECT * FROM nav WHERE code=? AND unit IS NOT NULL AND unit>0 AND date>=?"
+        params: list = [code, date]
+        if end is not None:
+            sql += " AND date<=?"
+            params.append(end)
+        sql += " ORDER BY date ASC LIMIT 1"
+        return self.conn.execute(sql, params).fetchone()
 
     def nav_dates_between(self, start: str, end: str) -> set[str]:
         rows = self.conn.execute(
@@ -247,10 +265,21 @@ class Database:
         self.conn.commit()
 
     # ---------- 交易流水 ----------
-    def insert_txn(self, date: str, code: str, kind: str, amount: float, shares: float, price: float | None, note: str) -> int:
+    def insert_txn(
+        self,
+        date: str,
+        code: str,
+        kind: str,
+        amount: float,
+        shares: float,
+        price: float | None,
+        note: str,
+        fee_rate: float = 0.0,
+    ) -> int:
         cur = self.conn.execute(
-            "INSERT INTO txn(date,code,kind,amount,shares,price,note,voided,created_at) VALUES(?,?,?,?,?,?,?,0,?)",
-            (date, code, kind, amount, shares, price, note, now_str()),
+            "INSERT INTO txn(date,code,kind,amount,shares,price,fee_rate,note,voided,created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,0,?)",
+            (date, code, kind, amount, shares, price, fee_rate, note, now_str()),
         )
         self.conn.commit()
         return int(cur.lastrowid)

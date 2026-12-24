@@ -81,11 +81,14 @@ def build_report(db, cfg: Config, date: str | None = None) -> tuple[str, str]:
         w("| 日期 | 基金 | 操作 | 金额（元） | 份额 | 已实现盈亏（元） | 备注 |")
         w("|---|---|---|---:|---:|---:|---|")
         for t in txns:
-            op = t["kind_label"] + ("（在途）" if t["pending"] else "")
+            op = t["kind_label"] + ("（在途）" if t["pending"] else ("（自动确认）" if t.get("auto_confirmed") else ""))
             amt = _fmt_money(t["amount"]) if t["amount"] > 0 else "—"
             sh = f"{t['shares']:,.4f}" if t["shares"] > 0 else "—"
             realized = _fmt_money(t["realized_pnl"]) if t.get("realized_pnl") is not None else "—"
             note = str(t.get("note") or "").replace("|", "｜")
+            if t.get("auto_confirmed"):
+                auto_txt = f"按 {t['confirm_nav_date']} 净值 {float(t['confirm_nav']):.4f} 自动确认"
+                note = f"{note} · {auto_txt}" if note else auto_txt
             w(f"| {t['date']} | {t['name']}（{t['code']}） | {op} | {amt} | {sh} | {realized} | {note or '—'} |")
     w("")
 

@@ -975,10 +975,10 @@ class TestLedger(unittest.TestCase):
         close_dbs()
         self._tmp.cleanup()
 
-    def _eff(self) -> dict:
+    def _eff(self, today: str | None = None) -> dict:
         from backend.ledger import effective_holdings
 
-        return {h.code: h for h in effective_holdings(self.db, self.cfg)}
+        return {h.code: h for h in effective_holdings(self.db, self.cfg, today=today)}
 
     def test_buy_pending_confirm_sell_dividend_reinvest_accounting(self):
         from backend.ledger import add_transaction, list_transactions
@@ -1055,6 +1055,121 @@ class TestLedger(unittest.TestCase):
         self.assertEqual(p2["in_transit"], 0.0)
         self.assertEqual(p2["shares"], 40.0)
 
+    def test_auto_confirm_prior_day_buy_and_today_stays_pending(self):
+        from backend.ledger import add_transaction, list_transactions
+
+        # 12-23 买入，12-24 回看：按 12-23 净值 1.2 自动确认 100 份
+        r = add_transaction(
+            self.db, self.cfg,
+            {"code": "000001", "kind": "buy", "date": "2026-12-23", "amount": 120},
+            today="2026-12-24",
+        )
+        t = r["transaction"]
+        self.assertFalse(t["pending"])
+        self.assertTrue(t["auto_confirmed"])
+        self.assertEqual(t["confirm_nav_date"], "2026-12-23")
+        self.assertAlmostEqual(t["confirm_nav"], 1.2)
+        self.assertAlmostEqual(t["shares"], 100.0)
+        self.assertEqual(r["holding"], {"code": "000001", "shares": 200.0, "cost": 220.0, "in_transit": 0.0})
+
+        # 12-24 当天买入：即使已有当日净值也必须保持在途
+        r = add_transaction(
+            self.db, self.cfg,
+            {"code": "000001", "kind": "buy", "date": "2026-12-24", "amount": 60},
+            today="2026-12-24",
+        )
+        self.assertTrue(r["transaction"]["pending"])
+        self.assertEqual(r["transaction"]["shares"], 0.0)
+        self.assertEqual(r["holding"], {"code": "000001", "shares": 200.0, "cost": 280.0, "in_transit": 60.0})
+
+        # 次日但 12-24 净值未更新：继续在途，不会拿旧净值乱确认
+        eff = self._eff(today="2026-12-25")["000001"]
+        self.assertEqual((eff.shares, eff.cost, eff.in_transit), (200.0, 280.0, 60.0))
+
+        # 12-24 净值入库后再按 12-24 净值 1.5 自动确认 40 份
+        self.db.upsert_nav([("000001", "2026-12-24", 1.5, 1.5, 0.0)])
+        eff = self._eff(today="2026-12-25")["000001"]
+        self.assertEqual((eff.shares, eff.cost, eff.in_transit), (240.0, 280.0, 0.0))
+        txns = list_transactions(self.db, self.cfg, limit=None, today="2026-12-25")
+        today_buy = next(x for x in txns if x["date"] == "2026-12-24" and x["kind"] == "buy")
+        self.assertFalse(today_buy["pending"])
+        self.assertTrue(today_buy["auto_confirmed"])
+        self.assertEqual(today_buy["confirm_nav_date"], "2026-12-24")
+        self.assertAlmostEqual(today_buy["shares"], 40.0)
+
+    def test_auto_confirm_trading_day_fallback_and_fee_rate(self):
+        from backend.ledger import add_transaction
+
+        # 12-20 是周日，下一交易日 12-23 净值 1.0；费率 0.15% 按外扣法
+        r = add_transaction(
+            self.db, self.cfg,
+            {"code": "000002", "kind": "buy", "date": "2026-12-20", "amount": 100, "fee_rate": 0.0015},
+            today="2026-12-24",
+        )
+        t = r["transaction"]
+        expected_shares = round(100 / 1.0015 / 1.0, 4)
+        self.assertTrue(t["auto_confirmed"])
+        self.assertFalse(t["pending"])
+        self.assertEqual(t["confirm_nav_date"], "2026-12-23")
+        self.assertAlmostEqual(t["shares"], expected_shares, places=4)
+        self.assertAlmostEqual(t["fee"], 0.15, places=2)
+        # 原有期初在途 50 保留；成本含实付 100
+        self.assertEqual(r["holding"], {"code": "000002", "shares": expected_shares, "cost": 150.0, "in_transit": 50.0})
+
+    def test_manual_confirm_overrides_auto_without_double_count(self):
+        from backend.ledger import add_transaction, list_transactions
+
+        add_transaction(
+            self.db, self.cfg,
+            {"code": "000001", "kind": "buy", "date": "2026-12-23", "amount": 100},
+            today="2026-12-24",
+        )
+        # 用实际到账份额 80 手动确认，应覆盖自动确认（而不是自动 83.3333 + 手动 80 双算）
+        r = add_transaction(
+            self.db, self.cfg,
+            {"code": "000001", "kind": "confirm", "date": "2026-12-24", "amount": 100, "shares": 80},
+            today="2026-12-24",
+        )
+        self.assertEqual(r["holding"], {"code": "000001", "shares": 180.0, "cost": 200.0, "in_transit": 0.0})
+        txns = list_transactions(self.db, self.cfg, limit=None, today="2026-12-24")
+        buy = next(x for x in txns if x["kind"] == "buy")
+        confirm = next(x for x in txns if x["kind"] == "confirm")
+        self.assertTrue(buy["pending"])
+        self.assertFalse(buy["auto_confirmed"])
+        self.assertFalse(confirm["pending"])
+        self.assertAlmostEqual(confirm["shares"], 80.0)
+        self.assertEqual(self._eff(today="2026-12-24")["000001"].shares, 180.0)
+
+    def test_fee_rate_column_migration_preserves_rows(self):
+        import sqlite3
+
+        legacy = self.tmp / "legacy.db"
+        conn = sqlite3.connect(str(legacy))
+        conn.executescript(
+            """
+            CREATE TABLE txn (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                date TEXT NOT NULL, code TEXT NOT NULL, kind TEXT NOT NULL,
+                amount REAL NOT NULL DEFAULT 0, shares REAL NOT NULL DEFAULT 0,
+                price REAL, note TEXT NOT NULL DEFAULT '',
+                voided INTEGER NOT NULL DEFAULT 0, voided_at TEXT, created_at TEXT NOT NULL
+            );
+            INSERT INTO txn(date,code,kind,amount,shares,price,note,voided,created_at)
+            VALUES('2026-12-23','000001','buy',50,0,NULL,'legacy',0,'2026-12-23 10:00:00');
+            """
+        )
+        conn.commit()
+        conn.close()
+        db = Database(legacy)
+        try:
+            cols = {r["name"] for r in db.conn.execute("PRAGMA table_info(txn)").fetchall()}
+            self.assertIn("fee_rate", cols)
+            row = db.conn.execute("SELECT amount, fee_rate FROM txn WHERE note='legacy'").fetchone()
+            self.assertEqual(row["amount"], 50.0)
+            self.assertEqual(row["fee_rate"], 0.0)
+        finally:
+            db.close()
+
     def test_validation_errors(self):
         from backend.ledger import LedgerError, add_transaction
 
@@ -1078,6 +1193,8 @@ class TestLedger(unittest.TestCase):
             {"code": "000001", "kind": "dividend", "date": "2026-12-24", "amount": 10, "shares": 1},
             {"code": "000001", "kind": "reinvest", "date": "2026-12-24"},
             {**base, "note": "x" * 201},
+            {**base, "fee_rate": -0.001},
+            {**base, "fee_rate": 1.0},
         ]
         for payload in bad_cases:
             with self.subTest(payload=payload):

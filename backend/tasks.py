@@ -136,7 +136,12 @@ def _txn_message(txn: dict, refresh: dict) -> str:
     kind = txn["kind"]
     head = f"{txn['date']} {txn['name']}（{txn['code']}）{txn['kind_label']}："
     if kind == "buy":
-        if txn["shares"] > 0:
+        if txn.get("auto_confirmed"):
+            body = (
+                f"实付 {txn['amount']:,.2f} 元，按 {txn['confirm_nav_date']} 净值 "
+                f"{float(txn['confirm_nav']):.4f} 自动确认 {txn['shares']:,.4f} 份"
+            )
+        elif txn["shares"] > 0:
             body = f"实付 {txn['amount']:,.2f} 元，确认 {txn['shares']:,.4f} 份"
         else:
             body = f"实付 {txn['amount']:,.2f} 元，记入在途待确认"

@@ -65,6 +65,7 @@ html[data-theme="dark"] {
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; padding: 0; }
 body {
   font-family: var(--font);
@@ -86,14 +87,59 @@ body {
 button { font-family: inherit; }
 
 /* ============ 顶栏 ============ */
-.topbar {
-  position: sticky; top: 0; z-index: 50;
-  display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  padding: 12px 28px;
-  background: color-mix(in srgb, var(--bg) 82%, transparent);
+.top-shell {
+  position: sticky; top: 0; z-index: 60;
+  background: color-mix(in srgb, var(--bg) 84%, transparent);
   backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--line);
 }
+.topbar {
+  max-width: 1440px; margin: 0 auto;
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 10px 28px 8px;
+}
+.pagetabs {
+  max-width: 1440px; margin: 0 auto; padding: 0 24px;
+  display: flex; align-items: stretch; gap: 4px;
+  overflow-x: auto; scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.pagetabs::-webkit-scrollbar { display: none; }
+.pagetab {
+  appearance: none; border: 0; background: transparent; cursor: pointer; text-decoration: none;
+  position: relative; display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 14px 11px; border-radius: 9px 9px 0 0;
+  color: var(--ink-3); font-family: inherit; font-size: 13.5px; font-weight: 600;
+  white-space: nowrap; transition: color .15s, background .15s;
+  user-select: none;
+}
+.pagetab:hover { color: var(--ink); background: var(--card-2); }
+.pagetab.active { color: var(--accent); }
+.pagetab.active::after {
+  content: ""; position: absolute; left: 12px; right: 12px; bottom: 0; height: 2.5px;
+  border-radius: 3px 3px 0 0; background: var(--accent);
+}
+.pagetab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tab-badge {
+  font-family: var(--num); font-size: 10.5px; font-weight: 600; line-height: 1.55;
+  padding: 0 6px; border-radius: 999px; background: var(--neutral-soft); color: var(--ink-2);
+}
+.pagetab.active .tab-badge { background: var(--accent-soft); color: var(--accent); }
+.tab-badge.warn { background: var(--gold-soft); color: var(--gold); }
+body:not(.live) .pagetab[data-page="trade"],
+body:not(.live) .pagetab[data-page="dca"] { display: none; }
+body:not([data-page="overview"]) #kpis { display: none; }
+.card[data-page] { display: none; }
+body[data-page="overview"] .card[data-page="overview"],
+body[data-page="holdings"] .card[data-page="holdings"],
+body[data-page="strategy"] .card[data-page="strategy"],
+body[data-page="trade"] .card[data-page="trade"],
+body[data-page="dca"] .card[data-page="dca"] { display: block; animation: pageIn .16s ease-out; }
+body[data-page="trade"] .grid,
+body[data-page="dca"] .grid { grid-template-columns: minmax(0, 1fr); }
+body[data-page="trade"] .col-side,
+body[data-page="dca"] .col-side { display: none; }
+@keyframes pageIn { from { opacity: .35; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .logo {
   width: 38px; height: 38px; border-radius: 11px; flex: none;
@@ -171,6 +217,7 @@ body:not(.live) .ledger-card, body:not(.live) .dca-plan-card { display: none; }
 .txn-field.span-3 { grid-column: span 3; }
 .txn-field.span-4 { grid-column: span 4; }
 .txn-field.span-6 { grid-column: span 6; }
+.txn-field.span-8 { grid-column: span 8; }
 .txn-field label { font-size: 11.5px; color: var(--ink-3); font-weight: 600; letter-spacing: .03em; }
 .txn-input, .txn-select {
   width: 100%; min-height: 35px; padding: 7px 10px; border-radius: 9px;
@@ -197,6 +244,8 @@ body:not(.live) .ledger-card, body:not(.live) .dca-plan-card { display: none; }
 .txn-chip.dividend { background: var(--down-soft); color: var(--down); }
 .txn-chip.reinvest { background: var(--violet-soft); color: var(--violet); }
 .txn-chip.pending { background: var(--gold-soft); color: var(--gold); margin-left: 4px; }
+.txn-chip.auto { background: var(--down-soft); color: var(--down); margin-left: 4px; }
+.txn-shares small { display: block; font-size: 10px; font-weight: 400; color: var(--ink-3); font-family: var(--num); }
 .txn-note { display: inline-block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .txn-void {
   appearance: none; cursor: pointer; padding: 2px 8px; border-radius: 6px;
@@ -279,6 +328,7 @@ body:not(.live) .ledger-card, body:not(.live) .dca-plan-card { display: none; }
 
 /* ============ 网格与卡片 ============ */
 .grid { display: grid; grid-template-columns: minmax(0, 1.62fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.grid.single { grid-template-columns: minmax(0, 1fr); }
 .col-main, .col-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .card {
   background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
@@ -472,14 +522,16 @@ footer { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
   .radar-list { max-height: 360px; }
 }
 @media (max-width: 760px) {
-  .topbar { padding: 10px 14px; }
+  .topbar { padding: 10px 14px 8px; }
+  .pagetabs { padding: 0 10px; }
+  .pagetab { padding: 8px 11px 10px; font-size: 13px; }
   main { padding: 16px 14px 30px; }
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kpi .k-value { font-size: 21px; }
   .alloc-layout { grid-template-columns: 1fr; }
   .alloc-row { grid-template-columns: 100px minmax(0, 1fr) 120px; }
   .txn-form { grid-template-columns: minmax(0, 1fr); }
-  .txn-field.span-2, .txn-field.span-3, .txn-field.span-4, .txn-field.span-6 { grid-column: span 1; }
+  .txn-field.span-2, .txn-field.span-3, .txn-field.span-4, .txn-field.span-6, .txn-field.span-8 { grid-column: span 1; }
   .txn-actions { align-items: stretch; }
   .txn-actions .btn { justify-content: center; }
   .strat-list { max-height: 520px; }
@@ -491,8 +543,9 @@ footer { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
 }
 </style>
 </head>
-<body>
-<!-- ============ 顶栏 ============ -->
+<body data-page="overview">
+<!-- ============ 顶栏 + 页面导航 ============ -->
+<div class="top-shell">
 <header class="topbar">
   <div class="brand">
     <div class="logo" aria-hidden="true">
@@ -510,12 +563,20 @@ footer { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
     </button>
   </div>
 </header>
+<nav class="pagetabs" id="pageTabs" aria-label="看板展示页">
+  <a class="pagetab active" href="#/overview" data-page="overview" aria-current="page">总览</a>
+  <a class="pagetab" href="#/holdings" data-page="holdings">持仓<span class="tab-badge" id="badgeHoldings">—</span></a>
+  <a class="pagetab" href="#/strategy" data-page="strategy">策略<span class="tab-badge" id="badgeStrategy" hidden></span></a>
+  <a class="pagetab" href="#/trade" data-page="trade">交易<span class="tab-badge warn" id="badgeTrade" hidden></span></a>
+  <a class="pagetab" href="#/dca" data-page="dca">定投<span class="tab-badge" id="badgeDca" hidden></span></a>
+</nav>
+</div>
 
 <main>
   <!-- ============ 概览头部 ============ -->
   <section class="hero">
     <div>
-      <h2>今日看板</h2>
+      <h2 id="pageHeading">今日看板</h2>
       <p class="sub" id="heroSub">正在加载数据…</p>
     </div>
     <div class="actions" id="actions">
@@ -533,13 +594,13 @@ footer { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
   <div class="task-banner" id="taskBanner" hidden></div>
 
   <!-- ============ KPI ============ -->
-  <section class="kpis" id="kpis"></section>
+  <section class="kpis" id="kpis" data-page="overview"></section>
 
   <div class="grid">
     <!-- ============ 主列 ============ -->
     <div class="col-main">
       <!-- 今日操作 / 交易台账 -->
-      <section class="card ledger-card" id="ledgerCard">
+      <section class="card ledger-card" id="ledgerCard" data-page="trade">
         <div class="card-head">
           <h3 class="card-title"><span class="dot"></span>今日操作</h3>
           <span class="card-sub">记录真实交易 · 保存后自动重算持仓 / 信号 / 日报 / 看板</span>
@@ -575,7 +636,11 @@ footer { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
             <label for="txnPrice" id="txnPriceLabel">确认净值</label>
             <input class="txn-input num" id="txnPrice" type="text" inputmode="decimal" placeholder="可选">
           </div>
-          <div class="txn-field span-6">
+          <div class="txn-field span-2" id="txnFeeWrap">
+            <label for="txnFeeRate">申购费率（%）</label>
+            <input class="txn-input num" id="txnFeeRate" type="text" inputmode="decimal" placeholder="默认 0">
+          </div>
+          <div class="txn-field span-4">
             <label for="txnNote">备注</label>
             <input class="txn-input" id="txnNote" type="text" maxlength="200" placeholder="可选，例如：定投扣款 / 达到止盈线">
           </div>
@@ -605,11 +670,11 @@ footer { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
             <tbody id="txnListBody"></tbody>
           </table>
         </div>
-        <div class="table-foot"><span>移动加权平均成本；在途先计成本，确认后转份额；撤销会重算，不能撤销会导致后续流水失效的记录。</span></div>
+        <div class="table-foot"><span>移动加权平均成本；买入日期早于今天且当日/下一交易日净值已入库时，会按该净值自动确认份额（不改写原始流水）；今天的买入保持在途。撤销会重算，不能撤销会导致后续流水失效的记录。</span></div>
       </section>
 
       <!-- 定投计划（限额基金专用） -->
-      <section class="card dca-plan-card" id="dcaPlanCard">
+      <section class="card dca-plan-card" id="dcaPlanCard" data-page="dca">
         <div class="card-head">
           <h3 class="card-title"><span class="dot"></span>定投计划</h3>
           <span class="card-sub">登记后每日任务自动写入在途 · 纳指/标普等限购基金不做网格</span>
@@ -650,7 +715,7 @@ footer { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
           </div>
         </form>
         <div class="txn-actions">
-          <div class="txn-hint" id="dcaHint">登记当天不自动补写（今天若已手工买入，首次自动执行从下一个交易日开始）；到期只写入「在途买入」，确认份额后用「在途确认」录入。</div>
+          <div class="txn-hint" id="dcaHint">登记当天不自动补写（今天若已手工买入，首次自动执行从下一个交易日开始）；到期先写入「在途买入」，下一交易日净值入库后自动按净值确认份额；如需按平台实际到账份额修正，可用「在途确认」覆盖。</div>
           <button class="btn primary" id="dcaSubmit" type="submit" form="dcaForm" title="保存定投计划并自动刷新"><span class="spin"></span><span class="lbl">保存定投计划</span></button>
         </div>
         <div class="dca-plan-summary" id="dcaPlanSummary"></div>
@@ -680,7 +745,7 @@ footer { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
       </section>
 
       <!-- 逐只策略建议 -->
-      <section class="card strategy-card" id="strategyCard">
+      <section class="card strategy-card" id="strategyCard" data-page="strategy">
         <div class="card-head">
           <h3 class="card-title"><span class="dot"></span>逐只投资策略建议</h3>
           <div class="strat-tools">
@@ -699,7 +764,7 @@ footer { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
       </section>
 
       <!-- 资产配置 -->
-      <section class="card">
+      <section class="card" id="allocationCard" data-page="overview">
         <div class="card-head">
           <h3 class="card-title"><span class="dot"></span>资产配置 vs 目标</h3>
           <span class="card-sub">柱长 = 当前占比 · 竖线 = 目标占比</span>
@@ -717,7 +782,7 @@ footer { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
       </section>
 
       <!-- 今日信号 -->
-      <section class="card">
+      <section class="card" id="signalsCard" data-page="overview">
         <div class="card-head">
           <h3 class="card-title"><span class="dot"></span>今日信号</h3>
           <span class="card-sub" id="signalSub"></span>
@@ -726,7 +791,7 @@ footer { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
       </section>
 
       <!-- 持仓明细 -->
-      <section class="card">
+      <section class="card" id="holdingsCard" data-page="holdings">
         <div class="card-head">
           <h3 class="card-title"><span class="dot"></span>持仓明细</h3>
           <div class="table-tools">
@@ -762,7 +827,7 @@ footer { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
     <!-- ============ 侧列 ============ -->
     <aside class="col-side">
       <!-- 净值走势 -->
-      <section class="card">
+      <section class="card" id="navCard" data-page="overview">
         <div class="card-head">
           <h3 class="card-title"><span class="dot"></span>净值走势</h3>
           <div class="range-btns" id="rangeBtns">
@@ -783,7 +848,7 @@ footer { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
       </section>
 
       <!-- 估值定投倍数 -->
-      <section class="card">
+      <section class="card" id="dcaMultCard" data-page="strategy">
         <div class="card-head">
           <h3 class="card-title"><span class="dot"></span>估值定投倍数</h3>
           <span class="card-sub">相对每月基准定投额</span>
@@ -793,7 +858,7 @@ footer { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
       </section>
 
       <!-- 低位指数雷达 -->
-      <section class="card">
+      <section class="card" id="radarCard" data-page="holdings">
         <div class="card-head">
           <h3 class="card-title"><span class="dot"></span>低位指数雷达</h3>
           <span class="card-sub" id="radarSub"></span>
@@ -849,6 +914,70 @@ window.__BOOT__ = __BOOT_DATA__;
     nav: { code: null, days: 250, series: [], hover: null, geom: null, reqId: 0 },
     taskRunning: false
   };
+
+  /* ============ 顶部多页导航（hash 路由） ============ */
+  const PAGE_META = {
+    overview: { title: '今日看板', doc: '总览' },
+    holdings: { title: '持仓明细', doc: '持仓' },
+    strategy: { title: '策略与信号', doc: '策略' },
+    trade: { title: '交易台账', doc: '交易' },
+    dca: { title: '定投计划', doc: '定投' }
+  };
+  let activePage = 'overview';
+
+  function rawPageFromHash() {
+    return String(location.hash || '').replace(/^#\/?/, '').split(/[?&]/)[0];
+  }
+
+  function allowedPage(name) {
+    if (!PAGE_META[name]) return 'overview';
+    if (!IS_LIVE && (name === 'trade' || name === 'dca')) return 'overview';
+    return name;
+  }
+
+  function pageFromHash() {
+    return allowedPage(rawPageFromHash());
+  }
+
+  function activatePage(name, opts) {
+    const options = opts || {};
+    activePage = allowedPage(name);
+    document.body.dataset.page = activePage;
+    $$('.pagetab').forEach((tab) => {
+      const on = tab.dataset.page === activePage;
+      tab.classList.toggle('active', on);
+      if (on) tab.setAttribute('aria-current', 'page'); else tab.removeAttribute('aria-current');
+      tab.tabIndex = on ? 0 : -1;
+    });
+    const meta = PAGE_META[activePage];
+    if ($('#pageHeading')) $('#pageHeading').textContent = meta.title;
+    if (options.updateTitle !== false) document.title = '基金哨兵 · ' + meta.doc;
+    if (activePage === 'overview' && state.data) requestAnimationFrame(drawNav);
+    if (options.scroll && window.scrollY > 0) window.scrollTo({ top: 0, behavior: 'auto' });
+  }
+
+  function goPage(name) {
+    const next = allowedPage(name);
+    if (next === activePage) {
+      if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: 'auto' });
+      if (next === 'overview') drawNav();
+      return;
+    }
+    location.hash = '#/' + next;
+  }
+
+  function initPageRouting() {
+    const initial = pageFromHash();
+    const canonical = '#/' + initial;
+    if (location.hash !== canonical) history.replaceState(null, '', canonical);
+    activatePage(initial);
+    window.addEventListener('hashchange', () => {
+      const raw = rawPageFromHash();
+      const next = allowedPage(raw);
+      if (next !== raw) history.replaceState(null, '', '#/' + next);
+      activatePage(next, { scroll: true });
+    });
+  }
 
   /* ============ 格式化 ============ */
   const fmtMoney = (v, signed) => {
@@ -1077,7 +1206,7 @@ window.__BOOT__ = __BOOT_DATA__;
   const TXN_FIELD_TEXT = {
     buy: {
       amountLabel: '实付金额（元）*', sharesLabel: '确认份额', priceLabel: '确认净值',
-      amountPh: '实付金额（含费，必填）', sharesPh: '留空 = 在途；填净值可估算', pricePh: '可选（用于估算份额）'
+      amountPh: '实付金额（含费，必填）', sharesPh: '留空：早于今天按净值自动确认', pricePh: '选填（用于估算份额）'
     },
     confirm: {
       amountLabel: '确认在途金额（元）*', sharesLabel: '到账份额', priceLabel: '确认净值',
@@ -1098,6 +1227,16 @@ window.__BOOT__ = __BOOT_DATA__;
   };
   const BUSY_SPIN = '<span class="spin" style="width:13px;height:13px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;display:inline-block;animation:spin .7s linear infinite"></span>';
 
+  function confirmableInTransit(code) {
+    const pos = ((state.data && state.data.positions) || []).find((p) => p.code === code);
+    const pending = pos && pos.in_transit != null ? Number(pos.in_transit) : 0;
+    // 自动确认的昨日买入在持仓里已不计在途，但仍可被「在途确认」按实际到账份额覆盖（后端按原始流水校验）。
+    const auto = ((state.data && state.data.transactions) || [])
+      .filter((t) => t.code === code && t.kind === 'buy' && t.auto_confirmed)
+      .reduce((sum, t) => sum + Number(t.amount || 0), 0);
+    return pending + auto;
+  }
+
   function updateTxnHint() {
     if (!IS_LIVE) return;
     const codeEl = $('#txnCode');
@@ -1107,6 +1246,7 @@ window.__BOOT__ = __BOOT_DATA__;
     const pos = ((state.data && state.data.positions) || []).find((p) => p.code === codeEl.value);
     const avail = pos && pos.shares != null ? Number(pos.shares) : 0;
     const transit = pos && pos.in_transit != null ? Number(pos.in_transit) : 0;
+    const confirmable = confirmableInTransit(codeEl.value);
     const copy = TXN_FIELD_TEXT[kind] || TXN_FIELD_TEXT.buy;
     $('#txnAmountLabel').textContent = copy.amountLabel;
     $('#txnSharesLabel').textContent = copy.sharesLabel;
@@ -1118,11 +1258,14 @@ window.__BOOT__ = __BOOT_DATA__;
     const priceEl = $('#txnPrice');
     sharesEl.disabled = kind === 'dividend';
     priceEl.disabled = kind === 'sell' || kind === 'dividend';
+    const feeWrap = $('#txnFeeWrap');
+    if (feeWrap) feeWrap.hidden = kind !== 'buy';
     const hint = $('#txnHint');
     if (kind === 'buy') {
-      hint.innerHTML = `当前持有 <b>${avail.toFixed(4)}</b> 份${transit > 0 ? `，在途 <b>${fmtMoney(transit)}</b> 元` : ''}。金额 = 实付（含费）；份额留空且不填净值 = 记在途，填确认净值可按金额估算份额，填份额 = 直接确认。`;
+      hint.innerHTML = `当前持有 <b>${avail.toFixed(4)}</b> 份${transit > 0 ? `，在途 <b>${fmtMoney(transit)}</b> 元` : ''}。金额 = 实付（含费）；留空份额：今天买入记在途，日期早于今天且当日/下一交易日净值已更新时按净值自动确认；申购费率如 0.15 表示 0.15%，留空为 0，按外扣法计算份额；交易日期按申请日填（15:00 后下单记下一交易日）。`;
     } else if (kind === 'confirm') {
-      hint.innerHTML = `当前在途 <b>${fmtMoney(transit)}</b> 元。金额 = 本次确认的在途金额；到账份额与确认净值至少填一项（填净值和金额可估算份额）。`;
+      const autoNote = confirmable > transit + 0.01 ? `（含可覆盖的自动确认买入 <b>${fmtMoney(confirmable - transit)}</b> 元）` : '';
+      hint.innerHTML = `可确认在途 <b>${fmtMoney(confirmable)}</b> 元${autoNote}。金额 = 本次确认对应的买入金额；到账份额与确认净值至少填一项。手动确认会覆盖对应买入的自动确认，不会重复计份额。`;
     } else if (kind === 'sell') {
       hint.innerHTML = `当前可用 <b>${avail.toFixed(4)}</b> 份${transit > 0 ? `（另有在途 <b>${fmtMoney(transit)}</b> 元，确认后才可卖）` : ''}。份额必填；金额填实际到手（可选），按移动加权平均成本计算已实现盈亏。`;
     } else if (kind === 'dividend') {
@@ -1158,14 +1301,17 @@ window.__BOOT__ = __BOOT_DATA__;
       const platCls = t.platform === 'tiantian' ? 'tiantian' : '';
       const kindCls = ['buy', 'sell', 'confirm', 'dividend', 'reinvest'].includes(t.kind) ? t.kind : '';
       const amt = t.amount > 0 ? fmtMoney(t.amount) : '<span class="muted">—</span>';
-      const sh = t.shares > 0 ? fmtShares(t.shares) : '<span class="muted">—</span>';
+      const sh = t.auto_confirmed
+        ? `<div class="txn-shares">${fmtShares(t.shares)}<small>按 ${esc(t.confirm_nav_date)} 净值 ${Number(t.confirm_nav).toFixed(4)}</small></div>`
+        : (t.shares > 0 ? fmtShares(t.shares) : '<span class="muted">—</span>');
       const pnl = t.realized_pnl == null ? '<span class="muted">—</span>' : `<span class="${clsUpDown(t.realized_pnl)}">${fmtMoney(t.realized_pnl, true)}</span>`;
       const note = t.note ? esc(t.note) : '<span class="muted">—</span>';
+      const feeTitle = t.kind === 'buy' && t.fee > 0 ? ` title="已含申购费 ${fmtMoney(t.fee)} 元（费率 ${(Number(t.fee_rate) * 100).toFixed(2)}%）"` : '';
       return `<tr>
         <td class="num">${esc(t.date)}</td>
         <td><div class="fund-cell"><span class="fname">${esc(t.name)}</span><span class="fcode">${esc(t.code)}${t.platform_label ? `<em class="plat-tag ${platCls}">${esc(t.platform_label)}</em>` : ''}</span></div></td>
-        <td><span class="txn-chip ${kindCls}">${esc(t.kind_label)}</span>${t.pending ? '<span class="txn-chip pending">在途</span>' : ''}</td>
-        <td class="num">${amt}</td>
+        <td><span class="txn-chip ${kindCls}">${esc(t.kind_label)}</span>${t.pending ? '<span class="txn-chip pending">在途</span>' : (t.auto_confirmed ? `<span class="txn-chip auto" title="日期早于今天，按 ${esc(t.confirm_nav_date)} 净值自动确认">自动确认</span>` : '')}</td>
+        <td class="num"${feeTitle}>${amt}</td>
         <td class="num">${sh}</td>
         <td class="num">${pnl}</td>
         <td title="${esc(t.note || '')}"><span class="txn-note">${note}</span></td>
@@ -1201,6 +1347,7 @@ window.__BOOT__ = __BOOT_DATA__;
     let amount = parseOptionalNumber($('#txnAmount').value, '金额');
     let shares = parseOptionalNumber($('#txnShares').value, '份额');
     let price = parseOptionalNumber($('#txnPrice').value, '确认净值');
+    let feeRatePct = parseOptionalNumber($('#txnFeeRate').value, '申购费率');
     const note = $('#txnNote').value.trim();
     if (amount != null && amount < 0) throw new Error('金额不能为负数');
     if (shares != null && shares < 0) throw new Error('份额不能为负数');
@@ -1208,10 +1355,15 @@ window.__BOOT__ = __BOOT_DATA__;
     if (kind === 'buy') {
       if (amount == null || amount <= 0) throw new Error('加仓/买入请输入大于 0 的实付金额');
       if (shares === 0) shares = null;
-    } else if (kind === 'confirm') {
+      if (feeRatePct == null) feeRatePct = 0;
+      if (feeRatePct < 0 || feeRatePct >= 100) throw new Error('申购费率应在 0% ~ 100% 之间');
+    } else {
+      feeRatePct = 0;
+    }
+    if (kind === 'confirm') {
       if (amount == null || amount <= 0) throw new Error('在途确认请输入大于 0 的确认金额');
-      const pending = pos && pos.in_transit != null ? Number(pos.in_transit) : 0;
-      if (amount > pending + 0.01) throw new Error(`确认金额超过当前在途余额 ${fmtMoney(pending)} 元`);
+      const pending = confirmableInTransit(code);
+      if (amount > pending + 0.01) throw new Error(`确认金额超过可确认余额 ${fmtMoney(pending)} 元`);
       if ((shares == null || shares <= 0) && (price == null || price <= 0)) throw new Error('请填写到账份额，或填写确认净值用于估算份额');
       if (shares != null && shares <= 0) shares = null;
       if (shares != null) price = null;
@@ -1231,14 +1383,14 @@ window.__BOOT__ = __BOOT_DATA__;
       if (shares != null && shares <= 0) shares = null;
       if (amount === 0) amount = null;
       if (shares == null && (price == null || price <= 0)) throw new Error('用金额估算份额时，请同时填写确认净值');
-    } else {
+    } else if (kind !== 'buy') {
       throw new Error('未知操作类型');
     }
-    return { code, kind, date, amount, shares, price, note };
+    return { code, kind, date, amount, shares, price, fee_rate: Number((feeRatePct / 100).toFixed(6)), note };
   }
 
   function resetTxnInputs() {
-    ['#txnAmount', '#txnShares', '#txnPrice', '#txnNote'].forEach((s) => { const el = $(s); if (el) el.value = ''; });
+    ['#txnAmount', '#txnShares', '#txnPrice', '#txnFeeRate', '#txnNote'].forEach((s) => { const el = $(s); if (el) el.value = ''; });
     updateTxnHint();
   }
 
@@ -1339,7 +1491,7 @@ window.__BOOT__ = __BOOT_DATA__;
     const summary = $('#dcaPlanSummary');
     if (summary) {
       summary.innerHTML = plans.length
-        ? `<span>启用中 <b>${active.length}</b> / 共 ${plans.length} 个计划</span><span>每日计划合计 <b>${fmtMoney(dailyTotal)}</b> 元/交易日</span><span>启用计划累计已执行 <b>${fmtMoney(totalInvested)}</b> 元</span><span class="muted">自动写入的是在途，确认份额后在「今日操作 → 在途确认」录入</span>`
+        ? `<span>启用中 <b>${active.length}</b> / 共 ${plans.length} 个计划</span><span>每日计划合计 <b>${fmtMoney(dailyTotal)}</b> 元/交易日</span><span>启用计划累计已执行 <b>${fmtMoney(totalInvested)}</b> 元</span><span class="muted">自动写入的是在途，下一交易日净值入库后自动确认；如需按平台实际份额修正可用「在途确认」</span>`
         : '';
     }
     const cnt = $('#dcaPlanCount');
@@ -1347,7 +1499,7 @@ window.__BOOT__ = __BOOT_DATA__;
     const body = $('#dcaPlanBody');
     if (!body) return;
     if (!plans.length) {
-      body.innerHTML = '<tr><td colspan="9"><div class="dca-empty">还没有定投计划。为纳指/标普等限购基金登记每日额度后，系统会在每天的任务中自动把到期定投写入在途。</div></td></tr>';
+      body.innerHTML = '<tr><td colspan="9"><div class="dca-empty">还没有定投计划。为纳指/标普等限购基金登记每日额度后，系统会在每天的任务中自动把到期定投写入在途，净值出来后按净值自动确认份额。</div></td></tr>';
       return;
     }
     body.innerHTML = plans.map((p) => {
@@ -1702,10 +1854,42 @@ window.__BOOT__ = __BOOT_DATA__;
     drawNav();
   }
 
+  /* ============ 顶部导航徽标 ============ */
+  function renderTabBadges(d) {
+    const hb = $('#badgeHoldings');
+    if (hb) {
+      const n = (d.positions || []).length;
+      hb.textContent = String(n);
+      hb.title = `${n} 只基金持仓`;
+    }
+    const sb = $('#badgeStrategy');
+    if (sb) {
+      const n = (d.strategies || []).filter((s) => ['buy', 'sell', 'dca'].includes(s.action_kind)).length;
+      sb.hidden = n === 0;
+      sb.textContent = String(n);
+      sb.title = `${n} 只基金有买卖/定投动作`;
+    }
+    const tb = $('#badgeTrade');
+    if (tb) {
+      const n = (d.transactions || []).filter((t) => t.pending).length;
+      tb.hidden = n === 0;
+      tb.textContent = String(n);
+      tb.title = `${n} 笔买入在途`;
+    }
+    const db = $('#badgeDca');
+    if (db) {
+      const n = (d.dca_plans || []).filter((p) => p.enabled).length;
+      db.hidden = n === 0;
+      db.textContent = String(n);
+      db.title = `${n} 个启用中的定投计划`;
+    }
+  }
+
   /* ============ 总渲染 ============ */
   function renderAll(d) {
     state.data = d;
     document.body.classList.toggle('live', IS_LIVE);
+    renderTabBadges(d);
     $('#navDate').textContent = d.dates.nav || '—';
     $('#evaDate').textContent = d.dates.eva || '—';
     const platTxt = (d.platforms || []).map((p) => `${p.label} ${fmtMoney(p.value)} 元`).join(' / ');
@@ -1778,6 +1962,29 @@ window.__BOOT__ = __BOOT_DATA__;
   /* ============ 事件绑定 ============ */
   function bindEvents() {
     $$('#actions button').forEach((btn) => btn.addEventListener('click', () => runTask(btn.dataset.task)));
+    $$('.pagetab').forEach((tab) => tab.addEventListener('click', () => {
+      if (tab.dataset.page === activePage) {
+        if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: 'auto' });
+        if (activePage === 'overview') drawNav();
+      }
+    }));
+    const pageTabs = $('#pageTabs');
+    if (pageTabs) pageTabs.addEventListener('keydown', (e) => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+      const tabs = $$('.pagetab').filter((t) => !t.hidden && t.offsetParent !== null);
+      if (!tabs.length) return;
+      e.preventDefault();
+      const idx = tabs.indexOf(document.activeElement);
+      let nextIdx;
+      if (e.key === 'Home') nextIdx = 0;
+      else if (e.key === 'End') nextIdx = tabs.length - 1;
+      else {
+        const step = e.key === 'ArrowRight' ? 1 : -1;
+        nextIdx = (Math.max(0, idx) + step + tabs.length) % tabs.length;
+      }
+      tabs[nextIdx].focus();
+      goPage(tabs[nextIdx].dataset.page);
+    });
     const txnForm = $('#txnForm');
     if (txnForm) txnForm.addEventListener('submit', submitTransaction);
     const txnKind = $('#txnKind');
@@ -1862,6 +2069,7 @@ window.__BOOT__ = __BOOT_DATA__;
     const dcaEnd = $('#dcaEndDate');
     if (dcaEnd) dcaEnd.min = todayStr();
     updateDcaScheduleField();
+    initPageRouting();
     bindEvents();
     if (IS_LIVE) {
       document.body.classList.add('live');
