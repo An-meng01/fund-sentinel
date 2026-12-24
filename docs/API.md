@@ -2,7 +2,7 @@
 
 > 更新日期：2026-12-24
 > 实现位置：`backend/web.py`（HTTP 传输）、`backend/dashboard.py`（视图数据与静态快照）、`backend/tasks.py`（任务编排）、`backend/cli.py`（命令行）
-> 适用版本：v0.9（定投计划 / 逐只策略建议）
+> 适用版本：v0.10（昨日买入自动确认 / 申购费率 / 顶部多页导航）
 
 ## 1. HTTP 服务
 
@@ -110,8 +110,10 @@
     "transactions": [
       {"id": 1, "date": "2026-01-02", "code": "000001", "name": "示例基金A",
        "platform": "alipay", "platform_label": "支付宝", "kind": "buy", "kind_label": "加仓/买入",
-       "amount": 100.0, "shares": 0.0, "price": null, "note": "定投扣款",
-       "realized_pnl": null, "pending": true, "created_at": "2026-01-02 21:30:00"}
+       "amount": 100.0, "shares": 0.0, "price": null, "fee_rate": 0.0, "fee": 0.0,
+       "note": "定投扣款", "realized_pnl": null, "pending": true,
+       "auto_confirmed": false, "confirm_nav": null, "confirm_nav_date": null,
+       "created_at": "2026-01-02 21:30:00"}
     ],
     "disclaimer": "……"
   }
@@ -201,14 +203,18 @@
   "transactions": [
     {"id": 7, "date": "2026-01-02", "code": "000001", "name": "示例基金A",
      "platform": "alipay", "platform_label": "支付宝", "kind": "sell", "kind_label": "止盈/卖出",
-     "amount": 120.0, "shares": 50.0, "price": null, "note": "",
-     "realized_pnl": 16.0, "pending": false, "created_at": "2026-01-02 21:31:00"}
+     "amount": 120.0, "shares": 40.3877, "price": 1.238, "fee_rate": 0.0, "fee": 0.0,
+     "note": "", "realized_pnl": 16.0, "pending": false,
+     "auto_confirmed": true, "confirm_nav": 1.238, "confirm_nav_date": "2026-01-02",
+     "created_at": "2026-01-02 21:31:00"}
   ]
 }
 ```
 
 - `kind`：`buy` 加仓/买入、`confirm` 在途确认、`sell` 止盈/卖出、`dividend` 现金分红、`reinvest` 红利再投。
-- `pending=true` 表示加仓未确认份额、金额仍在途；`realized_pnl` 仅卖出流水可能有值（按移动加权平均成本计算），其余为 `null`。
+- `pending=true` 表示加仓尚未确认份额、金额仍在途（今天买入、净值未出或手动确认覆盖前）；`auto_confirmed=true` 表示该买入日期早于今天，系统按 `confirm_nav_date` 当日净值 `confirm_nav` 自动确认了 `shares`（原始流水仍为未确认，数据库不重写）。
+- `fee_rate` 为小数申购费率，`fee` 为按外扣法折算的申购费（仅 `buy`，默认 0）。
+- `realized_pnl` 仅卖出流水可能有值（按移动加权平均成本计算），其余为 `null`。
 - 已撤销（`voided=1`）的记录不返回。
 
 ### 1.7 POST `/api/transactions`
@@ -223,6 +229,7 @@
   "amount": 120.0,
   "shares": 100.0,
   "price": null,
+  "fee_rate": 0.0015,
   "note": "测试加仓"
 }
 ```
@@ -231,17 +238,18 @@
 |---|---|---|
 | `code` | 是 | 必须存在于 `config/funds.yaml` 的持仓 |
 | `kind` | 是 | `buy / confirm / sell / dividend / reinvest` |
-| `date` | 否 | `YYYY-MM-DD`，默认今天；不得晚于今天 |
+| `date` | 否 | `YYYY-MM-DD`，默认今天；不得晚于今天。按**交易申请日 T** 填写（交易日 15:00 后下单请记下一交易日）；date 早于今天且净值已入库时自动确认份额 |
 | `amount` | 视类型 | 四舍五入到 2 位；`buy/confirm/dividend` 必须 > 0；`sell` 可选（实际到手金额）；`reinvest` 可选（配合 `price` 估算份额） |
-| `shares` | 视类型 | 四舍五入到 4 位（卖出/重投/确认后重放取 6 位）；`sell/reinvest` 必须 > 0（或提供金额+净值）；`buy` 份额留空且未提供 `price` 时记为在途；`dividend` 应留空 |
-| `price` | 否 | 确认净值，若填必须 > 0；用于 `buy/confirm/reinvest` 在未填份额时按 `amount ÷ price` 估算份额 |
+| `shares` | 视类型 | 四舍五入到 4 位（卖出/重投/确认后重放取 6 位）；`sell/reinvest` 必须 > 0（或提供金额+净值）；`buy` 留空且未提供 `price` 时为未确认（今天在途，早于今天则按净值自动确认）；`dividend` 应留空 |
+| `price` | 否 | 确认净值，若填必须 > 0；用于 `buy/confirm/reinvest` 在未填份额时按 `净申购金额 ÷ price`（confirm/reinvest 按 `amount ÷ price`）估算份额 |
+| `fee_rate` | 否 | 小数申购费率，默认 0，范围 `[0, 1)`；仅 `buy` 生效，例如 `0.0015` 表示 0.15%；按外扣法 `净申购金额 = amount / (1 + fee_rate)` 估算份额 |
 | `note` | 否 | 备注文本，最长 200 字 |
 
 各类型口径：
 
-- `buy`：`amount` 为实付（含费）；填 `shares`（或 `amount + price`）→ 份额增加、成本增加；份额留空且未填 `price` → `in_transit += amount`，整笔记为在途。
-- `confirm`：`amount` 为本次确认的在途金额，不能超过当前在途余额（容差 0.01，超过时归一到在途余额）；`shares` 为到账份额（未填可用 `amount ÷ price` 估算）；在途减少、份额增加，成本不变。
-- `sell`：只能卖已确认份额；按移动加权平均成本减少成本（`cost -= shares × avg`），卖光后 `shares=0`、`cost=in_transit`；`amount` 可选，提供时计算 `realized_pnl = amount - shares × avg`。
+- `buy`：`amount` 为实付（含费），成本按实付计入；填 `shares`（或 `amount + price`）→ 立即确认份额；份额与净值均留空且 `date < today` 时，若净值表能查到 T 日或之后首个有效单位净值（不晚于今天；非交易日顺延，QDII 净值未出则继续在途），自动按 `amount / (1 + fee_rate) / 净值` 确认份额；`date == today` 时始终记在途。
+- `confirm`：`amount` 为本次确认的在途金额，不能超过当前在途余额（容差 0.01，超过时归一到在途余额）；`shares` 为到账份额（未填可用 `amount ÷ price` 估算）；在途减少、份额增加，成本不变。手动确认按时间顺序优先消耗未确认买入批次，被手动确认触及的批次不再自动确认，避免重复计份额。
+- `sell`：只能卖已确认份额（含自动确认份额）；按移动加权平均成本减少成本（`cost -= shares × avg`），卖光后 `shares=0`、`cost=in_transit`；`amount` 可选，提供时计算 `realized_pnl = amount - shares × avg`。
 - `dividend`：`cost -= amount`（允许为负），份额不变。
 - `reinvest`：份额增加，成本不变。
 

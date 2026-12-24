@@ -84,6 +84,7 @@ CREATE TABLE IF NOT EXISTS txn (
     amount REAL DEFAULT 0,
     shares REAL DEFAULT 0,
     price REAL,
+    fee_rate REAL NOT NULL DEFAULT 0,
     note TEXT DEFAULT '',
     voided INTEGER DEFAULT 0,
     voided_at TEXT,
@@ -121,7 +122,7 @@ CREATE TABLE IF NOT EXISTS dca_exec (
 CREATE INDEX IF NOT EXISTS idx_dca_exec_plan ON dca_exec(plan_id, date);
 ```
 
-> 数据库初始化由 `Database.__init__` 执行 `executescript(SCHEMA)`，全部为 `IF NOT EXISTS`，可重复打开；`txn` 为 v0.8 新增表，`dca_plan / dca_exec` 为 v0.9 新增表，旧库首次打开时自动建表（无破坏性迁移）。
+> 数据库初始化由 `Database.__init__` 执行 `executescript(SCHEMA)`，全部为 `IF NOT EXISTS`，可重复打开；`txn` 为 v0.8 新增表，`dca_plan / dca_exec` 为 v0.9 新增表，旧库首次打开时自动建表。v0.10 为 `txn` 增加 `fee_rate` 列，`Database._migrate()` 通过 `PRAGMA table_info(txn)` 检查并 `ALTER TABLE ADD COLUMN` 幂等补列（默认 0，不改写旧流水）；其余无破坏性迁移。
 
 ## 3. 字段口径
 
@@ -205,8 +206,9 @@ CREATE INDEX IF NOT EXISTS idx_dca_exec_plan ON dca_exec(plan_id, date);
 | `code` | TEXT | 基金代码，必须存在于 `config/funds.yaml` 持仓 |
 | `kind` | TEXT | `buy` 加仓/买入、`confirm` 在途确认、`sell` 止盈/卖出、`dividend` 现金分红、`reinvest` 红利再投 |
 | `amount` | REAL | 金额（元，2 位小数）：买入实付（含费）/ 确认在途金额 / 卖出实际到手（可选，0 表示未知）/ 分红金额 / 再投金额（可选） |
-| `shares` | REAL | 份额（4 位小数）：确认/卖出/再投份额；买入留空为 0（若同时给了 `price` 会在录入时按 `amount/price` 估算后写入） |
+| `shares` | REAL | 份额（4 位小数）：确认/卖出/再投份额；买入留空为 0（若同时给了 `price` 会在录入时按 `净申购金额/price` 估算后写入） |
 | `price` | REAL | 确认净值（可选）；仅用于买入/确认/再投在未填份额时估算份额，卖出/分红为 NULL |
+| `fee_rate` | REAL | 申购费率（小数，`0.0015` = 0.15%），仅 `buy` 使用，默认 0；按外扣法 `净申购金额 = amount / (1 + fee_rate)` 估算确认份额，成本仍记实付 `amount` |
 | `note` | TEXT | 备注，最长 200 字，默认空串 |
 | `voided` | INTEGER | 0 有效 / 1 已撤销（软删除，保留记录；查询只取 `voided=0`） |
 | `voided_at` | TEXT | 撤销时间（本地时间），未撤销为 NULL |
@@ -216,6 +218,7 @@ CREATE INDEX IF NOT EXISTS idx_dca_exec_plan ON dca_exec(plan_id, date);
 
 - 初始状态来自 `funds.yaml`：`shares / cost / in_transit`；`cost` 包含在途金额。
 - `buy`：`cost += amount`；有份额则 `shares += shares`，无份额则 `in_transit += amount`。
+- **买入自动确认（v0.10）**：`ledger._resolve_pending_buys` 在每次重放前动态推导，不改写原始流水。未确认买入（`shares=0`）若 `date < today`，查询该基金 `date` 当日或之后首个有效单位净值（不超过 `today`；非交易日/节假日顺延，QDII 净值未出则继续在途），按 `round(amount / (1+fee_rate) / unit, 4)` 确认份额并退出在途；当天的买入始终保持在途。若后续存在手动 `confirm` 流水，则按 `(date, id)` 先进先出消耗在途买入批次，被手动确认触及的批次不再自动确认，避免重复计份额；手动确认可在自动确认前覆盖实际到账份额。
 - `confirm`：`in_transit -= amount`，`shares += shares`，`cost` 不变；`amount` 不得超过在途余额（容差 0.01）。
 - `sell`：按**移动加权平均成本** `avg = (cost - in_transit) / shares` 减少成本 `shares_sold × avg`；卖光后 `shares=0`、`cost=in_transit`；若填了到手金额，`realized_pnl = amount - shares_sold × avg`。
 - `dividend`：`cost -= amount`（允许为负），份额不变。
@@ -251,22 +254,22 @@ CREATE INDEX IF NOT EXISTS idx_dca_exec_plan ON dca_exec(plan_id, date);
 
 - 唯一约束 `(plan_id, date)` 保证同一计划同一天只扣一次；停服后补跑只会写一次。
 - 交易日判定：优先使用 `nav` 表中已有净值日期（若库中已有任意净值）；初始空库退化为周一至周五。周末/非交易日跳过，不自动顺延。
-- 执行写入的流水计入 `txn`（在途与成本），后续用户在「今日操作 → 在途确认」录入真实份额。
+- 执行写入的流水计入 `txn`（在途与成本）；下一交易日净值入库后由账本自动按净值确认份额，若需按平台实际到账份额修正，可用「今日操作 → 在途确认」覆盖（手动确认优先，不会重复计份额）。
 
 ## 4. 读写路径与事务
 
 | 操作 | 方法 | 说明 |
 |---|---|---|
-| 初始化 | `Database(path)` | 建目录、`executescript(SCHEMA)`、`commit` |
+| 初始化 | `Database(path)` | 建目录、`executescript(SCHEMA)`、`_migrate()` 幂等补列（`txn.fee_rate`）、`commit` |
 | 净值写入 | `upsert_nav(rows)` | 批量 `executemany` + 单次 `commit`；空列表返回 0 |
-| 净值读取 | `nav_history / latest_nav / latest_nav_map` | 只读 |
+| 净值读取 | `nav_history / latest_nav / latest_nav_map / nav_on_or_before / nav_on_or_after` | 只读；`nav_on_or_after(code, date, end)` 取当日或之后首个有效单位净值，用于 T 日买入自动确认 |
 | 估值写入 | `upsert_index_eva(rows)` | 批量 `executemany` + `commit` |
 | 估值读取 | `latest_eva_map / latest_eva` | 每指数最新快照 |
 | 信号写入 | `add_signal(...)` | `INSERT OR IGNORE`，返回是否新增 |
 | 信号读取 | `signals(date=None, limit=50) / signal_dates()` | 按 `id DESC` 最新优先 |
 | 状态读写 | `get_state / set_state` | UPSERT，`state_json` 自动 JSON 序列化 |
 | 运行日志 | `log_run` | UPSERT，`detail[:2000]` |
-| 流水写入 | `insert_txn(date, code, kind, amount, shares, price, note)` → `id` | 单条 `INSERT` + `commit` |
+| 流水写入 | `insert_txn(date, code, kind, amount, shares, price, note, fee_rate=0)` → `id` | 单条 `INSERT` + `commit` |
 | 流水读取 | `txns(active_only=True)` | 默认只取 `voided=0`，按 `date ASC, id ASC`（重放顺序）；`ledger.list_transactions` 再按倒序取最近 N 条 |
 | 流水撤销 | `void_txn(id)`、`remove_txn(id)` | `void_txn` 置 `voided=1` + `voided_at`（软删除）；`remove_txn` 仅用于插入后自检失败回滚，不对外 |
 | 定投计划 | `insert_dca_plan / get_dca_plan / dca_plans / update_dca_plan` | 计划 CRUD（`enabled_only` 可选） |
@@ -284,7 +287,7 @@ CREATE INDEX IF NOT EXISTS idx_dca_exec_plan ON dca_exec(plan_id, date);
 | `nav` 行数 | 43,398 条（33 只基金全部入库，最新净值 2026-12-23） |
 | `index_eva` | 63 个指数（最新估值日 2026-12-23） |
 | `signal` | 13 条（最新信号日 2026-12-23） |
-| `txn` | 0 条（交易账本初始为空，期初持仓仍来自 `config/funds.yaml`） |
+| `txn` | 条数随用户本地操作变化（真实流水不入库、不在文档记录明细）；表结构新增 `fee_rate` 列 |
 | `dca_plan` / `dca_exec` | 0 条（尚未在真实库登记定投计划；需用户自行在实时看板录入每日限额） |
 
 > 以上为本地运行态数据，会随每次 `update` 变化，仅作健康检查参考。
