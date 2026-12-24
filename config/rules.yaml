@@ -1,0 +1,69 @@
+# 基金哨兵 · 规则配置
+# 所有规则都只是"提示"，是否下单一律由你在支付宝里手动确认。
+# cooldown_days: 同一条规则对同一只基金/指数两次触发之间的最短间隔（自然日）。
+
+rules:
+  # 1) 估值定投倍数：指数 PE 分位低了多投，高了少投
+  - id: valuation_dca
+    name: 估值定投倍数
+    enabled: true
+    cooldown_days: 5
+    # tiers: 按 pe_percentile 从低到高判断，取第一个满足 pct < below 的档位
+    tiers:
+      - { below: 0.30, mult: 1.5, label: "PE分位<30% · 加码 1.5x" }
+      - { below: 0.70, mult: 1.0, label: "PE分位30%~70% · 标准 1.0x" }
+      - { below: 1.01, mult: 0.5, label: "PE分位≥70% · 减半 0.5x" }
+    # 仅当倍数 != 1 时产生信号（1.0x 是默认动作，不打扰）
+    # 每个指数对应一只"主定投基金"（同指数多只只提示第一只）
+    bindings:
+      - { index: SH000300, fund: "007339" }   # 易方达沪深300ETF联接C
+      - { index: SH000852, fund: "015868" }   # 国泰海通中证1000指数增强C
+      - { index: SZ399006, fund: "013304" }   # 易方达科创创业50联接A（用创业板估值代理）
+      - { index: HKHSTECH, fund: "013309" }   # 易方达恒生科技ETF联接(QDII)C
+      - { index: SP500, fund: "017641" }      # 摩根标普500(QDII)A
+      - { index: NDX, fund: "019172" }        # 摩根纳斯达克100(QDII)A
+
+  # 2) 止盈阶梯：卫星仓位"先回本再谈收益"，达到目标收益后分批卖出
+  - id: take_profit
+    name: 止盈阶梯
+    enabled: true
+    cooldown_days: 7
+    categories: [a_satellite]      # 只对卫星仓位启用
+    # 按 gain = 市值 / cost − 1 从高到低匹配；卖出比例是"当前持仓"的比例
+    tiers:
+      - { gain: 0.50, sell_ratio: 0.50, label: "盈利≥50%：卖出当前持仓的一半" }
+      - { gain: 0.30, sell_ratio: 0.50, label: "盈利≥30%：卖出当前持仓的一半" }
+    reset_below: 0.15             # 盈利回落到 15% 以下，重新允许新的一轮止盈
+    min_market_value: 200         # 市值低于 200 元的迷你仓不提示（卖了也没意义）
+    # 也可以用固定金额表达（不写则按比例）
+    exclude_codes: []
+
+  # 3) 再平衡：某大类偏离目标超过 band，就提示用新增资金补低配（少动高配）
+  - id: rebalance
+    name: 大类再平衡
+    enabled: true
+    cooldown_days: 30
+    band: 0.05                    # 绝对偏离超过 5 个百分点
+    min_amount: 200               # 单次提示的最小金额（元）
+    # 资金不足时优先补的类别（按顺序）
+    priority: [bond, a_core, overseas, gold, a_satellite]
+
+  # 4) 回撤加仓：基金净值从 250 个交易日前的高点回撤达到阈值，且其指数估值不贵
+  - id: drawdown_buy
+    name: 回撤加仓
+    enabled: true
+    cooldown_days: 20
+    lookback_days: 250
+    drawdown: -0.15               # 回撤 ≤ −15%
+    max_index_percentile: 0.50    # 关联指数 pe_percentile ≤ 0.50
+    require_index: true           # true：没有关联指数估值的主动基金不提示（避免"只要跌了就喊加仓"）
+    categories: [a_core, a_satellite, overseas]
+    min_market_value: 100         # 市值太小的迷你仓不提示
+
+  # 5) 单只基金仓位上限提醒（帮你看住"越跌越买成重仓"的冲动）
+  - id: position_cap
+    name: 单只仓位上限
+    enabled: true
+    cooldown_days: 30
+    max_weight: 0.08              # 单只基金占总资产 > 8% 时提醒不再加仓
+    exclude_categories: [bond]

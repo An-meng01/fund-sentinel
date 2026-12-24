@@ -1,0 +1,39 @@
+# 基金哨兵 · 运行设置
+
+paths:
+  funds: config/funds.yaml
+  rules: config/rules.yaml
+  database: data/fundmon.db
+  reports: reports
+
+# 蛋卷指数估值快照来自公开展示页，分位为近若干年 PE/PB 的历史百分位（0~1）
+valuation:
+  low_percentile: 0.30      # 低于该分位视为"低估"（报告与雷达使用）
+  high_percentile: 0.70     # 高于该分位视为"偏贵"
+
+# 天天基金净值抓取
+fetch:
+  timeout_sec: 15
+  retry: 2
+  sleep_sec: 0.6            # 每只基金之间的间隔，避免被限流
+  user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+
+# 雷达：只在有快照时扫描全部指数（含未持有的）
+radar:
+  top_n: 12
+  exclude_types: []         # 可填写 "高风险" 等过滤 eva_type
+
+# 报告与推送
+report:
+  top_signals: 30
+  disclaimer: "本工具输出仅为基于公开数据的规则化提示，不构成投资建议；基金有风险，投资需谨慎。"
+
+notify:
+  enabled: false
+  channel: feishu
+  webhook: ""               # 飞书自定义机器人 webhook；留空或 enabled=false 时不发送
+  send_when_no_signal: false
+
+# 时区与日志
+timezone: "Asia/Shanghai"
+log_dir: logs

@@ -1,0 +1,119 @@
+"""组合计算：市值、盈亏、配置比例、定投倍数、回撤。"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from .config import Config, Holding
+
+
+@dataclass
+class Position:
+    holding: Holding
+    label: str
+    unit: float | None
+    nav_date: str | None
+    daily_pct: float | None
+    market_value: float | None      # 无净值时为 None
+    cost: float
+    pnl: float | None
+    ret: float | None
+    weight: float | None            # 占总市值比例
+
+    @property
+    def est_value(self) -> float:
+        """无净值时退化为成本（仅用于配置比例估算，不用于盈亏）。"""
+        return self.market_value if self.market_value is not None else self.cost
+
+
+def valuation_tier(rules: list[dict], pe_pct: float | None) -> dict | None:
+    """按 valuation_dca 规则 tiers 返回命中的档位。"""
+    rule = next((r for r in rules if r.get("id") == "valuation_dca"), None)
+    if not rule or pe_pct is None:
+        return None
+    for tier in rule.get("tiers") or []:
+        if pe_pct < float(tier.get("below", 2)):
+            return tier
+    return None
+
+
+def valuation_multiplier(rules: list[dict], pe_pct: float | None) -> float | None:
+    tier = valuation_tier(rules, pe_pct)
+    return float(tier.get("mult")) if tier else None
+
+
+def drawdown_from_high(nav_rows: list, lookback: int) -> tuple[float | None, float | None, float | None]:
+    """返回 (回撤, 区间高点, 最新净值)。nav_rows 为按日期升序的 rows（含 unit）。"""
+    clean = [r for r in nav_rows if r["unit"] is not None]
+    if not clean:
+        return None, None, None
+    window = clean[-(lookback + 1):] if lookback > 0 else clean
+    latest = window[-1]["unit"]
+    high = max(r["unit"] for r in window)
+    if not high:
+        return None, high, latest
+    return latest / high - 1.0, high, latest
+
+
+def portfolio_snapshot(db, cfg: Config) -> dict:
+    """基于数据库最新净值计算组合快照。"""
+    navs = db.latest_nav_map()
+    evas = db.latest_eva_map()
+    labels = cfg.category_labels()
+    rows: list[Position] = []
+    for h in cfg.holdings:
+        n = navs.get(h.code)
+        unit = n["unit"] if n else None
+        mv = round(h.shares * unit, 2) if unit is not None else None
+        pnl = round(mv - h.cost, 2) if mv is not None else None
+        ret = (pnl / h.cost) if (pnl is not None and h.cost > 0) else None
+        rows.append(
+            Position(
+                holding=h,
+                label=labels.get(h.category, h.category),
+                unit=unit,
+                nav_date=n["date"] if n else None,
+                daily_pct=n["daily_pct"] if n else None,
+                market_value=mv,
+                cost=h.cost,
+                pnl=pnl,
+                ret=ret,
+                weight=None,
+            )
+        )
+    total_value = round(sum(r.est_value for r in rows), 2)
+    total_cost = round(sum(r.cost for r in rows), 2)
+    for r in rows:
+        r.weight = (r.est_value / total_value) if total_value else None
+
+    by_cat: dict[str, dict] = {}
+    for r in rows:
+        c = by_cat.setdefault(
+            r.holding.category,
+            {"label": r.label, "value": 0.0, "cost": 0.0, "pnl": 0.0, "weight": 0.0, "target": cfg.category_targets().get(r.holding.category)},
+        )
+        c["value"] += r.est_value
+        c["cost"] += r.cost
+        c["pnl"] += r.pnl or 0.0
+    for c in by_cat.values():
+        c["value"] = round(c["value"], 2)
+        c["cost"] = round(c["cost"], 2)
+        c["pnl"] = round(c["pnl"], 2)
+        c["weight"] = (c["value"] / total_value) if total_value else 0.0
+        if c["target"] is not None:
+            c["deviation"] = c["weight"] - c["target"]
+        else:
+            c["deviation"] = None
+
+    dates = [r.nav_date for r in rows if r.nav_date]
+    eva_dates = [e["date"] for e in evas.values() if e["date"]]
+    return {
+        "date": max(dates) if dates else None,
+        "eva_date": max(eva_dates) if eva_dates else None,
+        "positions": rows,
+        "total_value": total_value,
+        "total_cost": total_cost,
+        "total_pnl": round(total_value - total_cost, 2),
+        "total_ret": (total_value / total_cost - 1.0) if total_cost else None,
+        "by_category": by_cat,
+        "missing_nav": [r.holding.code for r in rows if r.unit is None],
+    }
