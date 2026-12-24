@@ -1,7 +1,7 @@
 # 当前项目状态（CURRENT_STATE）
 
 > 最后更新：2026-12-24
-> 对应最新版本：v0.12.0 组合分析/体检 + 数据状态 + 备份恢复 + 策略 what-if/仓位上限约束 + 前端源拆分与分析页（69 个离线测试）；上一版为 v0.11.0 逐只策略 2.0，再前为 v0.10.1 技术审计修复。
+> 对应最新版本：v0.13.0 基金详情页（点击基金进入 `#/fund/<code>`，聚合基本信息、完整投资策略、近 250 交易日净值走势、持仓预算与计划/信号/交易；71 个离线测试）；上一版为 v0.12.0 组合分析/体检 + 数据状态 + 备份恢复 + 策略 what-if/仓位上限约束 + 前端拆分与分析页（69 个测试）。
 > 维护要求：每次任务完成后更新本节状态、验证结果与最新提交。
 
 ## 1. 项目基本信息
@@ -14,7 +14,7 @@
 | Git 用户 | `An-meng01` / 邮箱见 git config |
 | Python | Python 3.13.16（要求 ≥ 3.10） |
 | 唯一第三方依赖 | `PyYAML>=6.0` |
-| 版本号 | `backend/__init__.py: __version__ = "0.12.0"`；`pyproject.toml` 动态读取该值（单一来源） |
+| 版本号 | `backend/__init__.py: __version__ = "0.13.0"`；`pyproject.toml` 动态读取该值（单一来源） |
 | 入口命令 | `python -m backend <command>`（`pip install -e .` 后另有 `fundmon` 控制台脚本） |
 | 前端入口 | `frontend/index.html` + `styles.css` + `app.js`（`backend/dashboard.py` 渲染时内联为单文件；`backend/web.py` 提供 HTTP 服务） |
 | 后端目录 | `backend/`（原 `fundmon/` 已整体迁移，旧目录已不存在） |
@@ -42,10 +42,10 @@
 
 当前真实策略只读快照（2026-12-24，真实库未写入）：33 只基金均有逐只策略建议，动作分布为 `sell 3 / dca 4 / review 10 / pause 6 / hold 10 / buy 0`；其中 3 只触发“同基金合并超上限减仓”，自定义触发全部处于等待/观察状态；3 只限购 QDII 为 `dca_limited` 且无网格；主动基金不网格。具体金额/预算只在本地面板查看，不写入仓库文档。
 
-## 3. 架构与文档现状（v0.12.0 组合分析/数据状态/备份/前端分析页完成）
+## 3. 架构与文档现状（v0.13.0 基金详情页完成）
 
 - `AGENTS.md`：用户提供的完整项目开发规范 + 本项目文档/目录地图。
-- `docs/`：`PRODUCT.md`、`ARCHITECTURE.md`、`DATABASE.md`、`API.md`、`DECISIONS.md`（D001–D019：D012 交易账本、D013 逐只策略与慢网格、D014 定投计划、D015 自动确认与费率、D016 顶部多展示页、D017 技术审计修复、D018 逐只策略 2.0、D019 ZFundPilot 借鉴与 v0.12 取舍）、`ROADMAP.md`（v0.12.0 已完成，回测顺延 v0.13、资金规划顺延 v0.14）、`ARCHITECTURE_REVIEW.md`（含 v0.10 复查）。
+- `docs/`：`PRODUCT.md`、`ARCHITECTURE.md`、`DATABASE.md`、`API.md`、`DECISIONS.md`（D001–D020：D012 交易账本、D013 逐只策略与慢网格、D014 定投计划、D015 自动确认与费率、D016 顶部多展示页、D017 技术审计修复、D018 逐只策略 2.0、D019 ZFundPilot 借鉴与 v0.12 取舍、D020 基金详情页与 v0.13 子路由）、`ROADMAP.md`（v0.13.0 已完成，回测顺延 v0.14、资金规划顺延 v0.15）、`ARCHITECTURE_REVIEW.md`（含 v0.10 复查）。
 - `project-memory/`：本文件、`TASKS.md`、`CHANGELOG.md`、`HANDOFF.md`。
 - 代码结构（v0.9 新增策略与定投两个领域模块，v0.11 扩展策略引擎）：
   - `backend/ledger.py`：交易账本唯一实现（流水重放、有效持仓、移动加权成本、在途、已实现盈亏、校验、软删除撤销）；v0.10 新增 `_resolve_pending_buys / _resolved_replay`：昨日及更早未确认买入按申请日或下一交易日首个有效净值动态确认份额，手动确认优先且不重复计，支持外扣法 `fee_rate`。
@@ -58,21 +58,21 @@
   - `backend/dashboard.py`：看板数据组装新增 `dca_plans / strategies / strategy_summary`，静态快照仍全内嵌。
   - `backend/tasks.py`：任务编排唯一实现（`TASKS` 增加 `dca`，daily = update→dca→check→report→push；新增定投增改停与重设锚点任务封装）。
   - `backend/web.py` 只保留 HTTP 传输层，新增 `/api/dca-plans` GET/POST/PATCH/DELETE 与 `/api/strategy/reset-anchor`；`cli.py` 新增 `dca` 子命令。
-  - 前端 `frontend/`（v0.12 拆分）：`index.html` 骨架 + `styles.css` + `app.js`，`dashboard.render_dashboard` 内联替换 `/*__STYLE__*/` 与 `/*__APP__*/`，离线快照仍为单文件；顶部吸顶标签导航六页（总览 / 分析 / 持仓 / 策略 / 交易 / 定投）+ hash 路由 + 数量徽标 + 键盘与移动端支持；分析页含组合体检、收益与风险回溯 canvas（6m/1y/3y + 悬停）、集中度与配置观察、数据状态与备份；跨页顶部 `#dataStatusBar`；策略卡展示预算、触发 chip、`what_if` 与可展开规则；离线快照隐藏写入口、交易/定投标签与备份按钮。
+  - 前端 `frontend/`（v0.12 拆分，v0.13 新增详情页）：`index.html` 骨架（顶部六页 + 独立详情区 `#fundDetailPage`）+ `styles.css`（含详情页响应式样式）+ `app.js`；`dashboard.render_dashboard` 内联替换占位符，离线快照仍为单文件；hash 路由支持 `#/overview` 等六页与 `#/fund/<code>` 子路由；详情页入口：持仓表整行/基金名、策略卡基金名、交易流水/定投计划基金名；详情页展示头部动作/金额/角色标签、6 项 KPI、完整投资策略（当前理由、what-if、画像、持仓逻辑、观察指标、买入/加仓、止盈/减仓、退出规则、估值口径、触发条件表、网格档位/锚点）、近 250 交易日 SVG 净值走势与区间统计、基本信息、持仓与预算、定投计划/当前信号/最近交易；返回记录来源页，支持一键跳总览选中同一基金；策略渲染辅助函数（规则/what-if/触发/档位/锚点）列表与详情共用；离线详情取 `nav_series[code]`，实时取 `/api/nav?code=&days=250`（无新增后端接口）。
   - `backend/analytics.py`：`xirr / build_concentration / build_account_summary / build_health / build_analytics`，只用标准库；当前持仓权重每日再平衡模拟曲线（剔除在途、覆盖率 ≥80%、120 点采样）、6m/1y/3y 指标、集中度/A+C 合并、账本 XIRR（不足 30 天不硬算）、四维体检。
   - `backend/status.py`：`build_data_status`，净值/估值/任务/报告/待确认/备份状态，输出 `overall/items/issues`，纯只读。
   - `backend/backup.py`：`create_backup / inspect_backup / restore_backup`，SQLite 一致性快照 + 配置 zip + sha256 manifest；恢复前校验并自动 `pre-restore` 备份、原子替换；CLI `backup / restore` 与 `GET /api/backup`。
   - `backend/strategy.py` / `rules.py`：v0.12 策略买入受同基金合并 `max_weight` 剩余空间约束（空间 <1 元转持有说明），逐只输出 `what_if`；`rule_grid` 逐只 `max_weight` 优先于全局 `position_cap`，按剩余空间部分买入，无空间不建档不产生幽灵卖出。
-- 代码目录：`backend/`（23 个 .py，含 `fetch/`，新增 `analytics.py / status.py / backup.py`）、`frontend/{index.html,styles.css,app.js}`（0 外部 URL）、`tests/test_core.py`（51 例）+ `tests/test_v012.py`（18 例，共 69 例）、`scripts/`、`config/`。
+- 代码目录：`backend/`（23 个 .py，含 `fetch/`，新增 `analytics.py / status.py / backup.py`）、`frontend/{index.html,styles.css,app.js}`（0 外部 URL）、`tests/test_core.py`（51 例）+ `tests/test_v012.py`（18 例）+ `tests/test_v013.py`（2 例，共 71 例）、`scripts/`、`config/`。
 - 计划任务 `FundSentinel`：每天 21:20 执行 `E:\fund_platform\scripts\daily.bat`（`python -m backend daily`，无需重新注册）。
 - 桌面快捷方式 `基金哨兵看板.lnk` → `scripts/start_dashboard.bat`（`python -m backend serve`）。
-- 看板本地服务：以实际运行状态为准（`python -m backend serve --no-open`，端口 8765）；v0.12 代码生效需要重启服务。
+- 看板本地服务：以实际运行状态为准（`python -m backend serve`，端口 8765）；v0.13 是纯前端文件改动，`render_dashboard` 每次请求读取 `frontend/`，现有服务无需重启即可返回新页面（刷新强制缓存即可）；静态快照需 `python -m backend dashboard` 重新生成。
 
 ## 4. 运行与验证命令
 
 ```powershell
 Set-Location E:\fund_platform
-python -m unittest discover -s tests -v    # 69 个离线测试
+python -m unittest discover -s tests -v    # 71 个离线测试
 python -m backend status                   # 配置/数据库/持仓概况
 python -m backend update                   # 抓净值 + 估值（约 40 秒，需外网）
 python -m backend check                    # 跑规则
@@ -83,7 +83,12 @@ python -m backend restore <zip> --yes      # 校验并恢复（自动 pre-restor
 python -m backend serve                    # 本地看板 127.0.0.1:8765
 ```
 
-本轮 v0.12.0 实际验证（2026-12-24）：
+本轮 v0.13.0 实际验证（2026-12-24）：
+- `python -m unittest discover -s tests -q`：71 个用例全部通过（51 + 18 + 2 新，约 9.2 秒）；`tests/test_v013.py` 覆盖详情页壳/入口/处理函数标记与详情所需 boot 字段（画像/逻辑/指标/买卖退出规则/what-if/自定义触发状态）。
+- `node --check frontend/app.js`、`python -m compileall -q backend tests` 通过。
+- 真实数据只读 + 无头 Chrome（`shot.py` CLI CDP）：直接打开 `#/fund/018957` 渲染 6 KPI / 6 条完整规则 / 2 条触发 / 6 项基本信息 / 4 项区间统计 / SVG 走势，`consoleErrors: 0`、`markupIntegrity PASS`；从持仓页点击行进入详情并返回 `#/holdings`；从策略页点击名称进入详情并返回 `#/strategy`；详情点「在总览查看完整走势」跳 `#/overview` 且下拉选中同一基金、canvas 就绪；离线快照 `reports/dashboard.html#/fund/018957` 同样渲染详情与 SVG，`0` 控制台错误、无占位符；移动端无横向溢出（`scrollWidth == innerWidth`）。
+
+本轮 v0.12.0 验证记录（2026-12-24）：
 - `python -m unittest discover -s tests -q`：69 个用例全部通过（51 旧 + 18 新，约 9 秒）；新增 `tests/test_v012.py` 覆盖 XIRR、回溯指标与曲线、集中度及 A/C 合并、四维体检、数据状态 fresh/stale、dashboard boot、策略 what-if/仓位上限截断/不足 1 元转持有/卖出回补、网格逐只 `max_weight` 优先与部分买入/无空间不建档、备份创建/校验/篡改/路径穿越/符号链接/格式错误/临时环境恢复演练。
 - `python -m compileall -q backend tests` 通过；`node --check frontend/app.js` 通过；`render_dashboard` 内联后 HTML 约 258KB，无未替换占位符。
 - 真实数据只读 `build_dashboard_data` / `render_dashboard` + `shot.py` 无头浏览器：分析页切换/周期切换/卡片显隐正常，`consoleErrors: 0`、`markupIntegrity PASS`；数据状态 `overall=ok`（净值 12-23、估值 12-23、最近更新 12-24、待确认若干、备份按本地实际）；真实数据 3 年回溯累计 +33.91%、年化 +10.24%、波动 10.30%、最大回撤 −15.81%（2026-06-30→2026-11-25）、夏普 0.85；卡玛 0.65；持仓收益率约 −9%；账本 1 天 XIRR 不计算并说明；top1 19.33%、top5 47.66%、HHI 0.0726、有效持仓 13.8；同基金 A/C（014086/014087）合并；体检 94 分（配置 84 / 风险 96 / 流动性 100 / 纪律 100）；33 只策略均有 `what_if`；3 条卖出为同基金合并超上限减仓。

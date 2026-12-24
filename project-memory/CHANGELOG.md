@@ -3,6 +3,27 @@
 > 格式参考 Keep a Changelog；按版本倒序记录。提交哈希以 `git log` 为准。
 > 更新日期：2026-12-24
 
+## [v0.13.0] — 2026-12-24 — 基金详情页（基本信息 + 完整策略 + 近一年净值走势）
+
+### Added
+
+- **基金详情子路由 `#/fund/<code>`**：独立页面 `#fundDetailPage`（不占顶部一级标签）；记录进入前页面 `fundReturn` 用于返回来源页，直接打开默认回持仓，顶部标签保持来源页高亮；非法/不存在基金代码显示空态与返回按钮。
+- **点击入口**：持仓表整行（`tr[data-fund-code]` 委托点击）与基金名链接、策略卡基金名链接、交易流水与定投计划基金名链接；原生 `href="#/fund/<code>"` 支持键盘与新标签打开。
+- **详情聚合内容**：头部名称/代码/大类/平台/角色/跟踪指数标签与当前动作、金额、策略名；6 项 KPI（最新净值与日期、日涨跌、持仓市值与成本、持仓盈亏与收益率、当前仓位与策略上限、在途金额与份额）；完整投资策略（当前理由、what-if、基金画像、持仓/行业逻辑、观察指标、买入/加仓、止盈/减仓、退出规则、关联指数估值或口径说明、自定义触发条件表、网格档位、锚点与复核）；近 250 个交易日净值 SVG 与区间统计（区间涨跌/最高/最低/距高点）；基本信息、持仓与预算明细、定投计划/当前信号/最近交易。
+- **跳转与返回**：详情页「在总览查看完整走势」设置总览基金下拉、加载 250 日净值并跳 `#/overview`；正文「返回」回到来源页。
+- **测试**：新增 `tests/test_v013.py` 2 例（详情页壳/入口/处理函数标记；详情所需 boot 字段与自定义触发状态），总用例 69 → 71。
+
+### Changed
+
+- **策略渲染复用**：从 `renderStrategies` 抽出 `strategyRuleRows / strategyWhatIfHtml / strategyTriggerHtml / strategyLevelsHtml / strategyAnchorHtml`，策略列表与详情页共用同一口径；`renderStrategies` 行为保持不变。
+- **版本与路线图**：`backend/__init__.py` `0.12.0 → 0.13.0`；`ROADMAP.md` 新增 v0.13.0 已完成，原 v0.13 回测/自建分位顺延为 v0.14、资金规划/报表增强顺延为 v0.15；`D020` 记录决策；同步 README、PRODUCT、ARCHITECTURE、API 与四件套。
+
+### Verified
+
+- `python -m unittest discover -s tests -q`：71 个用例全部通过（离线，约 9.2 秒）；`node --check frontend/app.js`、`python -m compileall -q backend tests` 通过。
+- 真实数据只读 + 无头 Chrome：`#/fund/018957` 实时/离线渲染 6 KPI、6 条规则、2 条触发、6 项基本信息、4 项走势统计与 SVG；从持仓进入返回 `#/holdings`、从策略进入返回 `#/strategy`、跳总览后下拉选中同一基金且 canvas 就绪；移动端无横向溢出；`consoleErrors: 0`、`markupIntegrity PASS`。
+- `reports/dashboard.html` 离线快照已重新生成并验证支持详情页与 SVG 走势；真实库未写入，未提交任何个人金额/持仓数据。
+
 ## [v0.12.0] — 2026-12-24 — 组合分析/体检 + 数据状态 + 备份恢复 + 策略 what-if + 前端源拆分与分析页
 
 ### Added
