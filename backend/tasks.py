@@ -11,6 +11,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from . import ledger
 from .calc import portfolio_snapshot
 from .config import Config, load_config
 from .dashboard import write_dashboard_static
@@ -110,6 +111,65 @@ def run_daily(db: Database, cfg: Config) -> dict:
         "dashboard": dpath,
         "push": {"status": pstatus, "detail": pdetail},
     }
+
+
+def _refresh_after_ledger(db: Database, cfg: Config) -> dict:
+    """交易流水变化后：重算规则信号 → 刷新日报与静态看板（不联网抓净值）。"""
+    c = run_check(db, cfg)
+    path = run_report(db, cfg)
+    dpath = write_dashboard_static(db, cfg)
+    return {"new_signals": len(c["new"]), "signal_date": c["date"], "report": path.name, "dashboard": dpath.name}
+
+
+def _txn_message(txn: dict, refresh: dict) -> str:
+    kind = txn["kind"]
+    head = f"{txn['date']} {txn['name']}（{txn['code']}）{txn['kind_label']}："
+    if kind == "buy":
+        if txn["shares"] > 0:
+            body = f"实付 {txn['amount']:,.2f} 元，确认 {txn['shares']:,.4f} 份"
+        else:
+            body = f"实付 {txn['amount']:,.2f} 元，记入在途待确认"
+    elif kind == "sell":
+        body = f"卖出 {txn['shares']:,.4f} 份"
+        if txn["amount"] > 0:
+            body += f"，到手 {txn['amount']:,.2f} 元"
+        if txn.get("realized_pnl") is not None:
+            body += f"，已实现盈亏 {txn['realized_pnl']:+,.2f} 元"
+    elif kind == "confirm":
+        body = f"确认在途 {txn['amount']:,.2f} 元，增加 {txn['shares']:,.4f} 份"
+    elif kind == "dividend":
+        body = f"现金分红 {txn['amount']:,.2f} 元（冲减持仓成本）"
+    else:  # reinvest
+        body = f"再投 {txn['shares']:,.4f} 份" + (f"（分红金额 {txn['amount']:,.2f} 元）" if txn["amount"] > 0 else "")
+    return f"{head}{body}；新信号 {refresh['new_signals']} 条，日报与看板已刷新"
+
+
+def apply_transaction(payload: dict, root: Path | str | None = None) -> dict:
+    """Web/CLI 共用：写入交易流水并自动刷新规则、日报与静态看板。"""
+    with _TASK_LOCK:
+        cfg = load_config(root=root)
+        with Database(cfg.db_path) as db:
+            result = ledger.add_transaction(db, cfg, payload)
+            refresh = _refresh_after_ledger(db, cfg)
+            return {
+                "ok": True,
+                "message": _txn_message(result["transaction"], refresh),
+                "transaction": result["transaction"],
+                "holding": result["holding"],
+                "refresh": refresh,
+            }
+
+
+def void_transaction(txn_id: int, root: Path | str | None = None) -> dict:
+    """Web/CLI 共用：撤销交易流水并自动刷新规则、日报与静态看板。"""
+    with _TASK_LOCK:
+        cfg = load_config(root=root)
+        with Database(cfg.db_path) as db:
+            result = ledger.void_transaction(db, cfg, txn_id)
+            refresh = _refresh_after_ledger(db, cfg)
+            v = result["voided"]
+            msg = f"已撤销操作 #{v['id']}（{v['date']} {v['code']} {ledger.KIND_LABELS.get(v['kind'], v['kind'])}）；新信号 {refresh['new_signals']} 条，日报与看板已刷新"
+            return {"ok": True, "message": msg, "voided": v, "holding": result["holding"], "refresh": refresh}
 
 
 def run_task(task: str, root: Path | str | None = None) -> dict:

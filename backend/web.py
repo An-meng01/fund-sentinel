@@ -4,10 +4,13 @@
     python -m backend serve        # 启动看板并自动打开浏览器 http://127.0.0.1:8765/
 
 接口：
-    GET  /                 单页看板（frontend/index.html，CSS/JS 全部内联）
-    GET  /api/overview     组合快照 / 信号 / 定投倍数 / 估值雷达
-    GET  /api/nav?code=&days=   某只基金最近 N 个交易日净值
-    POST /api/run          触发任务 {"task": "update"|"check"|"report"|"daily"}
+    GET    /                         单页看板（frontend/index.html，CSS/JS 全部内联）
+    GET    /api/overview             组合快照 / 信号 / 定投倍数 / 估值雷达 / 最近操作
+    GET    /api/nav?code=&days=      某只基金最近 N 个交易日净值
+    GET    /api/transactions         最近交易流水
+    POST   /api/transactions         记录一笔操作并自动刷新分析
+    DELETE /api/transactions/<id>    撤销（作废）一笔操作并自动刷新分析
+    POST   /api/run                  触发任务 {"task": "update"|"check"|"report"|"daily"}
 """
 from __future__ import annotations
 
@@ -18,13 +21,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from . import ledger
 from .config import load_config
 from .dashboard import build_dashboard_data, render_dashboard
 from .db import Database
-from .tasks import run_task
+from .tasks import apply_transaction, run_task, void_transaction
 
 
-def make_handler(root: Path | None):
+def make_handler(root: Path | str | None = None):
     class Handler(BaseHTTPRequestHandler):
         server_version = "FundSentinel"
         protocol_version = "HTTP/1.1"
@@ -45,6 +49,14 @@ def make_handler(root: Path | None):
 
         def _json(self, obj, code: int = 200) -> None:
             self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+
+        def _read_json(self) -> dict:
+            length = int(self.headers.get("Content-Length") or "0")
+            raw = self.rfile.read(length) if length else b"{}"
+            payload = json.loads(raw.decode("utf-8") or "{}")
+            if not isinstance(payload, dict):
+                raise ValueError("请求体必须是 JSON 对象")
+            return payload
 
         # ---- GET ----
         def do_GET(self):
@@ -93,27 +105,74 @@ def make_handler(root: Path | None):
                 except Exception as exc:  # noqa: BLE001
                     self._json({"ok": False, "message": str(exc)}, 500)
                 return
+            if path == "/api/transactions":
+                qs = parse_qs(url.query)
+                try:
+                    limit = int((qs.get("limit") or ["30"])[0])
+                except ValueError:
+                    limit = 30
+                limit = max(1, min(limit, 500))
+                try:
+                    cfg = load_config(root=root)
+                    with Database(cfg.db_path) as db:
+                        txns = ledger.list_transactions(db, cfg, limit=limit)
+                    self._json({"ok": True, "transactions": txns})
+                except ledger.LedgerError as exc:
+                    self._json({"ok": False, "message": str(exc)}, 400)
+                except Exception as exc:  # noqa: BLE001
+                    self._json({"ok": False, "message": str(exc)}, 500)
+                return
             self._json({"ok": False, "message": "not found"}, 404)
 
         # ---- POST ----
         def do_POST(self):
             url = urlparse(self.path)
-            if url.path != "/api/run":
+            if url.path not in ("/api/run", "/api/transactions"):
                 self._json({"ok": False, "message": "not found"}, 404)
                 return
             try:
-                length = int(self.headers.get("Content-Length") or "0")
-                raw = self.rfile.read(length) if length else b"{}"
-                payload = json.loads(raw.decode("utf-8") or "{}")
-                task = str(payload.get("task") or "")
+                payload = self._read_json()
             except (ValueError, UnicodeDecodeError) as exc:
                 self._json({"ok": False, "message": f"请求格式错误：{exc}"}, 400)
                 return
+            if url.path == "/api/run":
+                task = str(payload.get("task") or "")
+                try:
+                    result = run_task(task, root)
+                    self._json(result, 200 if result.get("ok") else 400)
+                except Exception as exc:  # noqa: BLE001
+                    self._json({"ok": False, "message": f"任务执行失败：{exc}"}, 500)
+                return
             try:
-                result = run_task(task, root)
-                self._json(result, 200 if result.get("ok") else 400)
+                result = apply_transaction(payload, root)
+                self._json(result, 200)
+            except ledger.LedgerError as exc:
+                self._json({"ok": False, "message": str(exc)}, 400)
             except Exception as exc:  # noqa: BLE001
-                self._json({"ok": False, "message": f"任务执行失败：{exc}"}, 500)
+                self._json({"ok": False, "message": f"保存操作失败：{exc}"}, 500)
+
+        # ---- DELETE ----
+        def do_DELETE(self):
+            url = urlparse(self.path)
+            prefix = "/api/transactions/"
+            if not url.path.startswith(prefix):
+                self._json({"ok": False, "message": "not found"}, 404)
+                return
+            raw_id = url.path[len(prefix):].strip("/")
+            try:
+                txn_id = int(raw_id)
+                if txn_id <= 0:
+                    raise ValueError
+            except ValueError:
+                self._json({"ok": False, "message": "无效的操作记录编号"}, 400)
+                return
+            try:
+                result = void_transaction(txn_id, root)
+                self._json(result, 200)
+            except ledger.LedgerError as exc:
+                self._json({"ok": False, "message": str(exc)}, 400)
+            except Exception as exc:  # noqa: BLE001
+                self._json({"ok": False, "message": f"撤销操作失败：{exc}"}, 500)
 
     return Handler
 

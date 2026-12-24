@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .config import Config, Holding
+from .ledger import effective_holdings
 
 
 @dataclass
@@ -64,7 +65,7 @@ def portfolio_snapshot(db, cfg: Config) -> dict:
     labels = cfg.category_labels()
     plabels = cfg.platform_labels()
     rows: list[Position] = []
-    for h in cfg.holdings:
+    for h in effective_holdings(db, cfg):
         n = navs.get(h.code)
         unit = n["unit"] if n else None
         in_transit = float(h.in_transit or 0.0)
@@ -136,7 +137,7 @@ def portfolio_snapshot(db, cfg: Config) -> dict:
         "total_value": total_value,
         "total_cost": total_cost,
         "total_pnl": round(total_value - total_cost, 2),
-        "total_ret": (total_value / total_cost - 1.0) if total_cost else None,
+        "total_ret": (total_value / total_cost - 1.0) if total_cost > 0 else None,
         "by_category": by_cat,
         "by_platform": by_platform,
         "total_in_transit": round(sum(r.in_transit for r in rows), 2),

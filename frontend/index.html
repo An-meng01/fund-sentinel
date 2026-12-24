@@ -162,6 +162,49 @@ main { max-width: 1440px; margin: 0 auto; padding: 22px 28px 40px; }
 }
 body.live .static-note { display: none; }
 body:not(.live) .actions { display: none; }
+body:not(.live) .ledger-card { display: none; }
+
+/* ============ 今日操作 / 交易台账 ============ */
+.txn-form { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 10px 12px; align-items: end; }
+.txn-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.txn-field.span-2 { grid-column: span 2; }
+.txn-field.span-3 { grid-column: span 3; }
+.txn-field.span-4 { grid-column: span 4; }
+.txn-field.span-6 { grid-column: span 6; }
+.txn-field label { font-size: 11.5px; color: var(--ink-3); font-weight: 600; letter-spacing: .03em; }
+.txn-input, .txn-select {
+  width: 100%; min-height: 35px; padding: 7px 10px; border-radius: 9px;
+  border: 1px solid var(--line); background: var(--card-2); color: var(--ink);
+  font-size: 12.8px; font-family: inherit; outline: none; transition: border-color .15s, box-shadow .15s;
+}
+.txn-select { cursor: pointer; }
+.txn-input.num { font-family: var(--num); }
+.txn-input:focus, .txn-select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.txn-input:disabled, .txn-select:disabled { opacity: .5; cursor: not-allowed; }
+.txn-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; flex-wrap: wrap; }
+.txn-hint { flex: 1 1 360px; font-size: 11.5px; color: var(--ink-3); line-height: 1.65; min-width: 0; }
+.txn-hint b { color: var(--ink-2); font-family: var(--num); font-weight: 600; }
+.txn-list-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 18px 0 8px; padding-top: 14px; border-top: 1px solid var(--line); }
+.txn-list-title { font-size: 13px; font-weight: 700; letter-spacing: .02em; }
+.txn-table { min-width: 820px; }
+.txn-chip {
+  display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 6px;
+  font-size: 11px; font-weight: 600; white-space: nowrap; letter-spacing: .02em;
+}
+.txn-chip.buy { background: var(--accent-soft); color: var(--accent); }
+.txn-chip.sell { background: var(--up-soft); color: var(--up); }
+.txn-chip.confirm { background: var(--gold-soft); color: var(--gold); }
+.txn-chip.dividend { background: var(--down-soft); color: var(--down); }
+.txn-chip.reinvest { background: var(--violet-soft); color: var(--violet); }
+.txn-chip.pending { background: var(--gold-soft); color: var(--gold); margin-left: 4px; }
+.txn-note { display: inline-block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.txn-void {
+  appearance: none; cursor: pointer; padding: 2px 8px; border-radius: 6px;
+  border: 1px solid var(--line-strong); background: var(--card); color: var(--ink-2);
+  font-size: 11px; transition: color .15s, border-color .15s;
+}
+.txn-void:hover { color: var(--up); border-color: color-mix(in srgb, var(--up) 45%, transparent); }
+.txn-void:disabled { opacity: .45; cursor: not-allowed; }
 
 /* ============ KPI 卡片 ============ */
 .kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
@@ -385,6 +428,10 @@ footer { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
   .kpi .k-value { font-size: 21px; }
   .alloc-layout { grid-template-columns: 1fr; }
   .alloc-row { grid-template-columns: 100px minmax(0, 1fr) 120px; }
+  .txn-form { grid-template-columns: minmax(0, 1fr); }
+  .txn-field.span-2, .txn-field.span-3, .txn-field.span-4, .txn-field.span-6 { grid-column: span 1; }
+  .txn-actions { align-items: stretch; }
+  .txn-actions .btn { justify-content: center; }
   .hero h2 { font-size: 21px; }
   .date-pill { display: none; }
   .nav-stats { grid-template-columns: repeat(2, 1fr); }
@@ -427,7 +474,7 @@ footer { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
   </section>
 
   <div class="static-note" id="staticNote">
-    <span>📄</span><span>离线快照模式：当前显示的是生成时刻的数据，操作按钮已隐藏。双击 <b>scripts\start_dashboard.bat</b> 可启动可交互的实时看板。</span>
+    <span>📄</span><span>离线快照模式：当前显示的是生成时刻的数据，操作按钮与交易录入已隐藏。双击 <b>scripts\start_dashboard.bat</b> 可启动可交互的实时看板。</span>
   </div>
   <div class="task-banner" id="taskBanner" hidden></div>
 
@@ -437,6 +484,76 @@ footer { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
   <div class="grid">
     <!-- ============ 主列 ============ -->
     <div class="col-main">
+      <!-- 今日操作 / 交易台账 -->
+      <section class="card ledger-card" id="ledgerCard">
+        <div class="card-head">
+          <h3 class="card-title"><span class="dot"></span>今日操作</h3>
+          <span class="card-sub">记录真实交易 · 保存后自动重算持仓 / 信号 / 日报 / 看板</span>
+        </div>
+        <form id="txnForm" class="txn-form" novalidate autocomplete="off">
+          <div class="txn-field span-4">
+            <label for="txnCode">基金</label>
+            <select class="txn-select" id="txnCode"></select>
+          </div>
+          <div class="txn-field span-3">
+            <label for="txnKind">操作类型</label>
+            <select class="txn-select" id="txnKind">
+              <option value="buy">加仓 / 买入</option>
+              <option value="confirm">在途确认</option>
+              <option value="sell">止盈 / 卖出</option>
+              <option value="dividend">现金分红</option>
+              <option value="reinvest">红利再投</option>
+            </select>
+          </div>
+          <div class="txn-field span-2">
+            <label for="txnDate">交易日期</label>
+            <input class="txn-input" id="txnDate" type="date">
+          </div>
+          <div class="txn-field span-3">
+            <label for="txnAmount" id="txnAmountLabel">金额（元）</label>
+            <input class="txn-input num" id="txnAmount" type="text" inputmode="decimal" placeholder="实付金额（必填）">
+          </div>
+          <div class="txn-field span-3">
+            <label for="txnShares" id="txnSharesLabel">份额</label>
+            <input class="txn-input num" id="txnShares" type="text" inputmode="decimal" placeholder="留空 = 在途">
+          </div>
+          <div class="txn-field span-3">
+            <label for="txnPrice" id="txnPriceLabel">确认净值</label>
+            <input class="txn-input num" id="txnPrice" type="text" inputmode="decimal" placeholder="可选">
+          </div>
+          <div class="txn-field span-6">
+            <label for="txnNote">备注</label>
+            <input class="txn-input" id="txnNote" type="text" maxlength="200" placeholder="可选，例如：定投扣款 / 达到止盈线">
+          </div>
+        </form>
+        <div class="txn-actions">
+          <div class="txn-hint" id="txnHint">选择基金和操作类型后，这里会显示当前可用份额 / 在途金额与填写说明。</div>
+          <button class="btn primary" id="txnSubmit" type="submit" form="txnForm" title="写入本地交易账本并自动刷新分析"><span class="spin"></span><span class="lbl">保存并更新分析</span></button>
+        </div>
+        <div class="txn-list-head">
+          <span class="txn-list-title">最近操作记录</span>
+          <span class="card-sub" id="txnCount">—</span>
+        </div>
+        <div class="table-scroll">
+          <table class="holdings txn-table">
+            <thead>
+              <tr>
+                <th>日期</th>
+                <th>基金</th>
+                <th>操作</th>
+                <th>金额</th>
+                <th>份额</th>
+                <th>已实现盈亏</th>
+                <th>备注</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="txnListBody"></tbody>
+          </table>
+        </div>
+        <div class="table-foot"><span>移动加权平均成本；在途先计成本，确认后转份额；撤销会重算，不能撤销会导致后续流水失效的记录。</span></div>
+      </section>
+
       <!-- 资产配置 -->
       <section class="card">
         <div class="card-head">
@@ -603,6 +720,14 @@ window.__BOOT__ = __BOOT_DATA__;
   const clsUpDown = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
   const pctColor = (p, low, high) => (p < low ? 'var(--down)' : p >= high ? 'var(--up)' : 'var(--gold)');
   const pctChipCls = (p, low, high) => (p < low ? 'low' : p >= high ? 'high' : 'mid');
+  const fmtShares = (v) => {
+    if (v == null || isNaN(v)) return '—';
+    return Number(v).toLocaleString('zh-CN', { minimumFractionDigits: 0, maximumFractionDigits: 4 });
+  };
+  const todayStr = () => {
+    const d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  };
 
   /* ============ 主题 ============ */
   function applyTheme(t) {
@@ -632,7 +757,7 @@ window.__BOOT__ = __BOOT_DATA__;
     const platSub = (d.platforms || []).map((p) => `${p.label} ${p.count}`).join(' / ');
     const kpis = [
       { label: '总市值', value: fmtMoney(t.value), unit: '元', sub: `${t.count} 只持仓${platSub ? '（' + platSub + '）' : ''} · 净值日 ${esc(d.dates.nav || '—')}`, accent: 'var(--accent)' },
-      { label: '累计净投入', value: fmtMoney(t.cost), unit: '元', sub: '累计买入 − 卖出 − 现金分红', accent: 'var(--ink-2)' },
+      { label: '持仓成本', value: fmtMoney(t.cost), unit: '元', sub: '移动加权成本 · 含在途', accent: 'var(--ink-2)' },
       { label: '浮动盈亏', value: fmtMoney(t.pnl, true), unit: '元', cls: clsUpDown(t.pnl), chip: fmtPct(t.ret, true), chipCls: clsUpDown(t.pnl), sub: '按最新净值计算', accent: t.pnl >= 0 ? 'var(--up)' : 'var(--down)' },
       { label: '今日信号', value: String(t.signal_count), unit: '条', sub: sigSub, accent: 'var(--gold)' },
       { label: '低估指数', value: String(lowCount), unit: '个', sub: `PE 分位 < ${(d.thresholds.low * 100).toFixed(0)}% · 共 ${d.radar.length} 个指数`, accent: 'var(--teal)' }
@@ -802,13 +927,238 @@ window.__BOOT__ = __BOOT_DATA__;
     }
   }
 
+  /* ============ 今日操作 / 交易台账 ============ */
+  const TXN_FIELD_TEXT = {
+    buy: {
+      amountLabel: '实付金额（元）*', sharesLabel: '确认份额', priceLabel: '确认净值',
+      amountPh: '实付金额（含费，必填）', sharesPh: '留空 = 在途；填净值可估算', pricePh: '可选（用于估算份额）'
+    },
+    confirm: {
+      amountLabel: '确认在途金额（元）*', sharesLabel: '到账份额', priceLabel: '确认净值',
+      amountPh: '本次确认的在途金额', sharesPh: '与净值至少填一项', pricePh: '与份额至少填一项'
+    },
+    sell: {
+      amountLabel: '到手金额（元）', sharesLabel: '卖出份额 *', priceLabel: '确认净值',
+      amountPh: '实际到手金额（可选）', sharesPh: '必填，不超过可用份额', pricePh: '卖出不需要填写'
+    },
+    dividend: {
+      amountLabel: '分红金额（元）*', sharesLabel: '份额', priceLabel: '确认净值',
+      amountPh: '现金分红金额（必填）', sharesPh: '现金分红无需填写', pricePh: '现金分红无需填写'
+    },
+    reinvest: {
+      amountLabel: '再投金额（元）', sharesLabel: '再投份额 *', priceLabel: '确认净值',
+      amountPh: '可选（与净值配合估算）', sharesPh: '必填，或填金额 + 净值', pricePh: '可选（用于估算份额）'
+    }
+  };
+  const BUSY_SPIN = '<span class="spin" style="width:13px;height:13px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;display:inline-block;animation:spin .7s linear infinite"></span>';
+
+  function updateTxnHint() {
+    if (!IS_LIVE) return;
+    const codeEl = $('#txnCode');
+    const kindEl = $('#txnKind');
+    if (!codeEl || !kindEl) return;
+    const kind = kindEl.value;
+    const pos = ((state.data && state.data.positions) || []).find((p) => p.code === codeEl.value);
+    const avail = pos && pos.shares != null ? Number(pos.shares) : 0;
+    const transit = pos && pos.in_transit != null ? Number(pos.in_transit) : 0;
+    const copy = TXN_FIELD_TEXT[kind] || TXN_FIELD_TEXT.buy;
+    $('#txnAmountLabel').textContent = copy.amountLabel;
+    $('#txnSharesLabel').textContent = copy.sharesLabel;
+    $('#txnPriceLabel').textContent = copy.priceLabel;
+    $('#txnAmount').placeholder = copy.amountPh;
+    $('#txnShares').placeholder = copy.sharesPh;
+    $('#txnPrice').placeholder = copy.pricePh;
+    const sharesEl = $('#txnShares');
+    const priceEl = $('#txnPrice');
+    sharesEl.disabled = kind === 'dividend';
+    priceEl.disabled = kind === 'sell' || kind === 'dividend';
+    const hint = $('#txnHint');
+    if (kind === 'buy') {
+      hint.innerHTML = `当前持有 <b>${avail.toFixed(4)}</b> 份${transit > 0 ? `，在途 <b>${fmtMoney(transit)}</b> 元` : ''}。金额 = 实付（含费）；份额留空且不填净值 = 记在途，填确认净值可按金额估算份额，填份额 = 直接确认。`;
+    } else if (kind === 'confirm') {
+      hint.innerHTML = `当前在途 <b>${fmtMoney(transit)}</b> 元。金额 = 本次确认的在途金额；到账份额与确认净值至少填一项（填净值和金额可估算份额）。`;
+    } else if (kind === 'sell') {
+      hint.innerHTML = `当前可用 <b>${avail.toFixed(4)}</b> 份${transit > 0 ? `（另有在途 <b>${fmtMoney(transit)}</b> 元，确认后才可卖）` : ''}。份额必填；金额填实际到手（可选），按移动加权平均成本计算已实现盈亏。`;
+    } else if (kind === 'dividend') {
+      hint.innerHTML = '现金分红金额必填；份额与净值无需填写。分红会冲减持仓成本（成本可为负）。';
+    } else if (kind === 'reinvest') {
+      hint.innerHTML = '红利再投份额必填；或填写再投金额 + 确认净值估算份额。红利再投只增加份额，不改变持仓成本。';
+    }
+  }
+
+  function renderTxnFunds(d) {
+    const sel = $('#txnCode');
+    if (!sel) return;
+    const prev = sel.value;
+    const positions = d.positions || [];
+    const html = positions.map((p) => `<option value="${esc(p.code)}">${esc(p.name)}（${esc(p.code)}${p.platform_label ? ' · ' + esc(p.platform_label) : ''}）</option>`).join('');
+    if (sel.dataset.sig !== html) {
+      sel.innerHTML = html;
+      sel.dataset.sig = html;
+    }
+    if (prev && positions.some((p) => p.code === prev)) sel.value = prev;
+    else if (positions[0]) sel.value = positions[0].code;
+  }
+
+  function renderTransactions(list) {
+    const body = $('#txnListBody');
+    if (!body) return;
+    $('#txnCount').textContent = list.length ? `最近 ${list.length} 笔` : '暂无记录';
+    if (!list.length) {
+      body.innerHTML = `<tr><td colspan="8"><div class="empty"><b>还没有操作记录</b>记录第一笔真实交易后，这里会自动重算持仓、规则信号、日报与看板。</div></td></tr>`;
+      return;
+    }
+    body.innerHTML = list.map((t) => {
+      const platCls = t.platform === 'tiantian' ? 'tiantian' : '';
+      const kindCls = ['buy', 'sell', 'confirm', 'dividend', 'reinvest'].includes(t.kind) ? t.kind : '';
+      const amt = t.amount > 0 ? fmtMoney(t.amount) : '<span class="muted">—</span>';
+      const sh = t.shares > 0 ? fmtShares(t.shares) : '<span class="muted">—</span>';
+      const pnl = t.realized_pnl == null ? '<span class="muted">—</span>' : `<span class="${clsUpDown(t.realized_pnl)}">${fmtMoney(t.realized_pnl, true)}</span>`;
+      const note = t.note ? esc(t.note) : '<span class="muted">—</span>';
+      return `<tr>
+        <td class="num">${esc(t.date)}</td>
+        <td><div class="fund-cell"><span class="fname">${esc(t.name)}</span><span class="fcode">${esc(t.code)}${t.platform_label ? `<em class="plat-tag ${platCls}">${esc(t.platform_label)}</em>` : ''}</span></div></td>
+        <td><span class="txn-chip ${kindCls}">${esc(t.kind_label)}</span>${t.pending ? '<span class="txn-chip pending">在途</span>' : ''}</td>
+        <td class="num">${amt}</td>
+        <td class="num">${sh}</td>
+        <td class="num">${pnl}</td>
+        <td title="${esc(t.note || '')}"><span class="txn-note">${note}</span></td>
+        <td><button class="txn-void" type="button" data-void="${Number(t.id)}"${state.taskRunning ? ' disabled' : ''}>撤销</button></td>
+      </tr>`;
+    }).join('');
+  }
+
+  function renderLedger(d) {
+    renderTxnFunds(d);
+    updateTxnHint();
+    renderTransactions(d.transactions || []);
+  }
+
+  function parseOptionalNumber(raw, label) {
+    const s = String(raw == null ? '' : raw).trim();
+    if (!s) return null;
+    if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(s)) throw new Error(label + '必须是数字');
+    const v = Number(s);
+    if (!isFinite(v)) throw new Error(label + '必须是有效数字');
+    return v;
+  }
+
+  function collectTxnPayload() {
+    const code = $('#txnCode').value;
+    const kind = $('#txnKind').value;
+    const date = $('#txnDate').value;
+    if (!code) throw new Error('请选择基金');
+    if (!date) throw new Error('请选择交易日期');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('交易日期格式不正确');
+    if (date > todayStr()) throw new Error('交易日期不能晚于今天');
+    const pos = ((state.data && state.data.positions) || []).find((p) => p.code === code);
+    let amount = parseOptionalNumber($('#txnAmount').value, '金额');
+    let shares = parseOptionalNumber($('#txnShares').value, '份额');
+    let price = parseOptionalNumber($('#txnPrice').value, '确认净值');
+    const note = $('#txnNote').value.trim();
+    if (amount != null && amount < 0) throw new Error('金额不能为负数');
+    if (shares != null && shares < 0) throw new Error('份额不能为负数');
+    if (price != null && price <= 0) throw new Error('确认净值必须大于 0');
+    if (kind === 'buy') {
+      if (amount == null || amount <= 0) throw new Error('加仓/买入请输入大于 0 的实付金额');
+      if (shares === 0) shares = null;
+    } else if (kind === 'confirm') {
+      if (amount == null || amount <= 0) throw new Error('在途确认请输入大于 0 的确认金额');
+      const pending = pos && pos.in_transit != null ? Number(pos.in_transit) : 0;
+      if (amount > pending + 0.01) throw new Error(`确认金额超过当前在途余额 ${fmtMoney(pending)} 元`);
+      if ((shares == null || shares <= 0) && (price == null || price <= 0)) throw new Error('请填写到账份额，或填写确认净值用于估算份额');
+      if (shares != null && shares <= 0) shares = null;
+      if (shares != null) price = null;
+    } else if (kind === 'sell') {
+      if (shares == null || shares <= 0) throw new Error('止盈/卖出请输入大于 0 的卖出份额');
+      const avail = pos && pos.shares != null ? Number(pos.shares) : 0;
+      if (shares > avail + 1e-6) throw new Error(`卖出份额超过当前可用份额 ${avail.toFixed(4)} 份`);
+      if (avail - shares <= 1e-6) shares = Number(avail.toFixed(6));
+      if (amount === 0) amount = null;
+      price = null;
+    } else if (kind === 'dividend') {
+      if (amount == null || amount <= 0) throw new Error('现金分红请输入大于 0 的分红金额');
+      shares = null;
+      price = null;
+    } else if (kind === 'reinvest') {
+      if ((shares == null || shares <= 0) && (amount == null || amount <= 0)) throw new Error('红利再投请填写再投份额，或填写金额 + 确认净值');
+      if (shares != null && shares <= 0) shares = null;
+      if (amount === 0) amount = null;
+      if (shares == null && (price == null || price <= 0)) throw new Error('用金额估算份额时，请同时填写确认净值');
+    } else {
+      throw new Error('未知操作类型');
+    }
+    return { code, kind, date, amount, shares, price, note };
+  }
+
+  function resetTxnInputs() {
+    ['#txnAmount', '#txnShares', '#txnPrice', '#txnNote'].forEach((s) => { const el = $(s); if (el) el.value = ''; });
+    updateTxnHint();
+  }
+
+  function setActionBusy(busy, source) {
+    state.taskRunning = busy;
+    setButtonsDisabled(busy);
+    const submit = $('#txnSubmit');
+    if (submit) {
+      submit.disabled = busy;
+      submit.classList.toggle('loading', busy && source === 'txn');
+    }
+    $$('#txnListBody button[data-void]').forEach((b) => { b.disabled = busy; });
+  }
+
+  async function submitTransaction(ev) {
+    if (ev) ev.preventDefault();
+    if (state.taskRunning || !IS_LIVE) return;
+    let payload;
+    try { payload = collectTxnPayload(); } catch (err) { showBanner('err', '✗ ' + esc(err.message || err)); return; }
+    setActionBusy(true, 'txn');
+    showBanner('info', BUSY_SPIN + '<span>正在保存操作，并刷新持仓、规则信号、日报与看板…</span>');
+    try {
+      const r = await fetch('/api/transactions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      const res = await r.json().catch(() => ({ ok: false, message: '服务器返回异常（HTTP ' + r.status + '）' }));
+      if (!res.ok) { showBanner('err', '✗ ' + esc(res.message || '保存失败')); return; }
+      resetTxnInputs();
+      showBanner('ok', '✓ ' + esc(res.message || '已保存'));
+      try { await refreshLive(); } catch (err) { showBanner('err', '操作已保存，但刷新看板失败：' + esc(err.message || err)); }
+    } catch (err) {
+      showBanner('err', '✗ 请求失败：' + esc(err.message || err));
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function voidTransaction(txn) {
+    if (!txn || state.taskRunning || !IS_LIVE) return;
+    const desc = `${txn.date} ${txn.name} ${txn.kind_label}${txn.amount > 0 ? ' ' + fmtMoney(txn.amount) + ' 元' : ''}`;
+    if (!window.confirm(`确定撤销这笔操作吗？\n${desc}\n撤销后会重新计算持仓、规则信号、日报与看板。`)) return;
+    setActionBusy(true, 'void');
+    showBanner('info', BUSY_SPIN + '<span>正在撤销操作并刷新分析…</span>');
+    try {
+      const r = await fetch('/api/transactions/' + encodeURIComponent(txn.id), { method: 'DELETE' });
+      const res = await r.json().catch(() => ({ ok: false, message: '服务器返回异常（HTTP ' + r.status + '）' }));
+      if (!res.ok) { showBanner('err', '✗ ' + esc(res.message || '撤销失败')); return; }
+      showBanner('ok', '✓ ' + esc(res.message || '已撤销'));
+      try { await refreshLive(); } catch (err) { showBanner('err', '已撤销，但刷新看板失败：' + esc(err.message || err)); }
+    } catch (err) {
+      showBanner('err', '✗ 请求失败：' + esc(err.message || err));
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
   /* ============ 净值走势图 ============ */
   function initNavSelect(d) {
     const sel = $('#fundSelect');
-    sel.innerHTML = d.positions.map((p) => `<option value="${esc(p.code)}">${esc(p.name)}（${esc(p.code)}）</option>`).join('');
-    const first = d.positions[0] ? d.positions[0].code : null;
-    state.nav.code = first;
-    if (first) loadNav(first, state.nav.days);
+    const prev = state.nav.code || sel.value;
+    const positions = d.positions || [];
+    const html = positions.map((p) => `<option value="${esc(p.code)}">${esc(p.name)}（${esc(p.code)}）</option>`).join('');
+    if (sel.dataset.sig !== html) {
+      sel.innerHTML = html;
+      sel.dataset.sig = html;
+    }
+    const first = positions.some((p) => p.code === prev) ? prev : (positions[0] ? positions[0].code : null);
+    if (first) { sel.value = first; loadNav(first, state.nav.days); }
   }
 
   function loadNav(code, days) {
@@ -976,13 +1326,19 @@ window.__BOOT__ = __BOOT_DATA__;
     renderHoldings(d);
     renderDca(d);
     renderRadar(d);
+    if (IS_LIVE) renderLedger(d);
     initNavSelect(d);
   }
 
   function refreshLive() {
-    fetch('/api/overview').then((r) => r.json()).then((res) => {
-      if (res.ok) renderAll(res.data);
-    }).catch(() => {});
+    return fetch('/api/overview').then((r) => {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then((res) => {
+      if (!res.ok) throw new Error(res.message || '加载失败');
+      renderAll(res.data);
+      return res.data;
+    });
   }
 
   /* ============ 任务按钮 ============ */
@@ -1003,25 +1359,23 @@ window.__BOOT__ = __BOOT_DATA__;
   }
   function runTask(task) {
     if (state.taskRunning || !IS_LIVE) return;
-    state.taskRunning = true;
-    setButtonsDisabled(true);
+    setActionBusy(true, 'task');
     const activeBtn = $(`#actions button[data-task="${task}"]`);
     if (activeBtn) activeBtn.classList.add('loading');
-    showBanner('info', `<span class="spin" style="width:13px;height:13px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;display:inline-block;animation:spin .7s linear infinite"></span><span>${esc(TASK_TEXT[task] || task)}，请稍候…</span>`);
+    showBanner('info', BUSY_SPIN + `<span>${esc(TASK_TEXT[task] || task)}，请稍候…</span>`);
     fetch('/api/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ task }) })
       .then((r) => r.json())
       .then((res) => {
         if (res.ok) {
           showBanner('ok', `✓ ${esc(res.message || '完成')}`);
-          refreshLive();
+          refreshLive().catch((err) => showBanner('err', `任务已完成，但刷新看板失败：${esc(err.message || err)}`));
         } else {
           showBanner('err', `✗ ${esc(res.message || '任务失败')}`);
         }
       })
       .catch((err) => showBanner('err', `✗ 请求失败：${esc(err.message || err)}`))
       .finally(() => {
-        state.taskRunning = false;
-        setButtonsDisabled(false);
+        setActionBusy(false, 'task');
         if (activeBtn) activeBtn.classList.remove('loading');
       });
   }
@@ -1029,6 +1383,19 @@ window.__BOOT__ = __BOOT_DATA__;
   /* ============ 事件绑定 ============ */
   function bindEvents() {
     $$('#actions button').forEach((btn) => btn.addEventListener('click', () => runTask(btn.dataset.task)));
+    const txnForm = $('#txnForm');
+    if (txnForm) txnForm.addEventListener('submit', submitTransaction);
+    const txnKind = $('#txnKind');
+    if (txnKind) txnKind.addEventListener('change', updateTxnHint);
+    const txnCode = $('#txnCode');
+    if (txnCode) txnCode.addEventListener('change', updateTxnHint);
+    const txnBody = $('#txnListBody');
+    if (txnBody) txnBody.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-void]');
+      if (!btn || state.taskRunning) return;
+      const txn = ((state.data && state.data.transactions) || []).find((t) => Number(t.id) === Number(btn.dataset.void));
+      if (txn) voidTransaction(txn);
+    });
     $('#holdingSearch').addEventListener('input', (e) => { state.holdingsQuery = e.target.value; if (state.data) renderHoldings(state.data); });
     $('#platformFilters').addEventListener('click', (e) => {
       const b = e.target.closest('button[data-platform]');
@@ -1058,10 +1425,12 @@ window.__BOOT__ = __BOOT_DATA__;
   /* ============ 启动 ============ */
   function start() {
     initTheme();
+    const dateEl = $('#txnDate');
+    if (dateEl) { dateEl.max = todayStr(); dateEl.value = todayStr(); }
     bindEvents();
     if (IS_LIVE) {
       document.body.classList.add('live');
-      refreshLive();
+      refreshLive().catch((err) => showBanner('err', `页面加载失败：${esc(err.message || err)}`));
     } else {
       renderAll(boot);
     }

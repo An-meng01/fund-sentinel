@@ -492,6 +492,239 @@ class TestWeb(unittest.TestCase):
             th.join(timeout=5)
 
 
+    def test_transaction_http_flow(self):
+            import json
+            import threading
+            import urllib.error
+            import urllib.request
+            from http.server import ThreadingHTTPServer
+
+            from backend.web import make_handler
+
+            httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(self.tmp))
+            port = httpd.server_address[1]
+            th = threading.Thread(target=httpd.serve_forever, daemon=True)
+            th.start()
+            base = f"http://127.0.0.1:{port}"
+            try:
+                def get(path):
+                    with urllib.request.urlopen(base + path, timeout=10) as r:
+                        return json.loads(r.read())
+
+                def post_json(path, payload):
+                    req = urllib.request.Request(
+                        base + path,
+                        data=json.dumps(payload).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                    )
+                    with urllib.request.urlopen(req, timeout=20) as r:
+                        return json.loads(r.read())
+
+                self.assertEqual(get("/api/transactions")["transactions"], [])
+                res = post_json(
+                    "/api/transactions",
+                    {"code": "000001", "kind": "buy", "date": "2026-12-24", "amount": 120, "shares": 100, "note": "测试加仓"},
+                )
+                self.assertTrue(res["ok"])
+                self.assertEqual(res["holding"], {"code": "000001", "shares": 200.0, "cost": 220.0, "in_transit": 0.0})
+                self.assertIn("加仓/买入", res["message"])
+                self.assertIn("日报与看板已刷新", res["message"])
+                txn_id = res["transaction"]["id"]
+                self.assertTrue((self.tmp / "reports" / "dashboard.html").exists())
+                report = (self.tmp / "reports" / "daily-2026-12-23.md").read_text(encoding="utf-8")
+                self.assertIn("最近操作记录", report)
+                self.assertIn("测试加仓", report)
+
+                ov = get("/api/overview")
+                self.assertEqual(ov["data"]["total"]["value"], 240.0)
+                self.assertEqual(ov["data"]["total"]["cost"], 220.0)
+                self.assertEqual(len(ov["data"]["transactions"]), 1)
+                self.assertEqual(ov["data"]["transactions"][0]["note"], "测试加仓")
+                self.assertEqual(get("/api/transactions")["transactions"][0]["id"], txn_id)
+
+                # 超卖校验 → 400
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    post_json("/api/transactions", {"code": "000001", "kind": "sell", "date": "2026-12-24", "shares": 999})
+                self.assertEqual(ctx.exception.code, 400)
+                body = json.loads(ctx.exception.read())
+                self.assertFalse(body["ok"])
+                self.assertIn("超过可用份额", body["message"])
+
+                # 撤销 → 持仓回到期初，流水列表清空
+                req = urllib.request.Request(base + f"/api/transactions/{txn_id}", method="DELETE")
+                with urllib.request.urlopen(req, timeout=20) as r:
+                    deleted = json.loads(r.read())
+                self.assertTrue(deleted["ok"])
+                self.assertEqual(deleted["holding"], {"code": "000001", "shares": 100.0, "cost": 100.0, "in_transit": 0.0})
+                ov = get("/api/overview")
+                self.assertEqual(ov["data"]["total"]["value"], 120.0)
+                self.assertEqual(ov["data"]["transactions"], [])
+
+                # 重复撤销 / 非法编号 → 400
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(urllib.request.Request(base + f"/api/transactions/{txn_id}", method="DELETE"), timeout=10)
+                self.assertEqual(ctx.exception.code, 400)
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(urllib.request.Request(base + "/api/transactions/abc", method="DELETE"), timeout=10)
+                self.assertEqual(ctx.exception.code, 400)
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+                th.join(timeout=5)
+
+
+class TestLedger(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        holdings = [
+            {"code": "000001", "name": "宽基C", "category": "a_core", "shares": 100, "cost": 100, "tracked_index": "SH000300"},
+            {"code": "000002", "name": "在途债基", "category": "bond", "shares": 0, "cost": 50, "in_transit": 50},
+        ]
+        self.db = make_env(self.tmp, holdings, [default_dca_rule([{"index": "SH000300", "fund": "000001"}])], targets={"a_core": 1.0})
+        self.db.upsert_nav([("000001", "2026-12-23", 1.2, 1.2, 0.0), ("000002", "2026-12-23", 1.0, 1.0, 0.0)])
+        self.cfg = load_config(self.tmp)
+
+    def tearDown(self):
+        close_dbs()
+        self._tmp.cleanup()
+
+    def _eff(self) -> dict:
+        from backend.ledger import effective_holdings
+
+        return {h.code: h for h in effective_holdings(self.db, self.cfg)}
+
+    def test_buy_pending_confirm_sell_dividend_reinvest_accounting(self):
+        from backend.ledger import add_transaction, list_transactions
+
+        # 期初 100 份 / 成本 100 / 净值 1.2 → 市值 120
+        self.assertEqual(self._eff()["000001"].shares, 100.0)
+        self.assertEqual(self._eff()["000001"].cost, 100.0)
+
+        # 已确认加仓：实付 120，确认 100 份
+        r = add_transaction(self.db, self.cfg, {"code": "000001", "kind": "buy", "date": "2026-12-24", "amount": 120, "shares": 100})
+        self.assertEqual(r["holding"], {"code": "000001", "shares": 200.0, "cost": 220.0, "in_transit": 0.0})
+
+        # 在途加仓：实付 100，份额留空 → 在途 100，成本 320
+        r = add_transaction(self.db, self.cfg, {"code": "000001", "kind": "buy", "date": "2026-12-24", "amount": 100})
+        self.assertTrue(r["transaction"]["pending"])
+        self.assertEqual(r["holding"], {"code": "000001", "shares": 200.0, "cost": 320.0, "in_transit": 100.0})
+
+        # 在途确认：确认 100 元，到账 50 份 → 在途 0，份额 250，成本不变
+        r = add_transaction(self.db, self.cfg, {"code": "000001", "kind": "confirm", "date": "2026-12-24", "amount": 100, "shares": 50})
+        self.assertEqual(r["holding"], {"code": "000001", "shares": 250.0, "cost": 320.0, "in_transit": 0.0})
+
+        # 卖出 50 份，到手 80：移动加权成本 = 320/250 = 1.28 → 成本减少 64，已实现盈亏 +16
+        r = add_transaction(self.db, self.cfg, {"code": "000001", "kind": "sell", "date": "2026-12-24", "shares": 50, "amount": 80})
+        self.assertEqual(r["holding"], {"code": "000001", "shares": 200.0, "cost": 256.0, "in_transit": 0.0})
+        self.assertAlmostEqual(r["transaction"]["realized_pnl"], 16.0)
+
+        # 现金分红 10：成本 246，份额不变
+        r = add_transaction(self.db, self.cfg, {"code": "000001", "kind": "dividend", "date": "2026-12-24", "amount": 10})
+        self.assertEqual(r["holding"], {"code": "000001", "shares": 200.0, "cost": 246.0, "in_transit": 0.0})
+
+        # 红利再投 10 份：份额 210，成本不变
+        r = add_transaction(self.db, self.cfg, {"code": "000001", "kind": "reinvest", "date": "2026-12-24", "shares": 10})
+        self.assertEqual(r["holding"], {"code": "000001", "shares": 210.0, "cost": 246.0, "in_transit": 0.0})
+
+        # 通过金额 + 确认净值估算份额
+        r = add_transaction(self.db, self.cfg, {"code": "000002", "kind": "confirm", "date": "2026-12-24", "amount": 50, "price": 1.25})
+        self.assertEqual(r["holding"], {"code": "000002", "shares": 40.0, "cost": 50.0, "in_transit": 0.0})
+
+        # 原配置 base 不被账本改写；快照按账本生效
+        from backend.calc import portfolio_snapshot
+
+        self.assertEqual(self.cfg.holdings[0].shares, 100)
+        self.assertEqual(self.cfg.holdings[0].cost, 100)
+        snap = portfolio_snapshot(self.db, self.cfg)
+        by_code = {p.holding.code: p for p in snap["positions"]}
+        self.assertEqual(by_code["000001"].holding.shares, 210.0)
+        self.assertEqual(by_code["000001"].market_value, 252.0)
+        self.assertEqual(by_code["000001"].cost, 246.0)
+        self.assertEqual(by_code["000001"].pnl, 6.0)
+        self.assertEqual(by_code["000002"].market_value, 40.0)
+        self.assertEqual(snap["total_in_transit"], 0.0)
+
+        # 流水倒序返回，卖出带已实现盈亏，在途标记正确
+        txns = list_transactions(self.db, self.cfg, limit=20)
+        self.assertEqual(len(txns), 7)
+        self.assertEqual(txns[0]["kind"], "confirm")
+        self.assertEqual(txns[0]["code"], "000002")
+        sell_txn = next(t for t in txns if t["kind"] == "sell")
+        self.assertAlmostEqual(sell_txn["realized_pnl"], 16.0)
+        pending_txn = next(t for t in txns if t["code"] == "000001" and t["kind"] == "buy" and t["pending"])
+        self.assertEqual(pending_txn["amount"], 100.0)
+
+        # 日报/看板同步展示操作记录
+        from backend.dashboard import build_dashboard_data
+
+        day, md = build_report(self.db, self.cfg, date="2026-12-23")
+        self.assertEqual(day, "2026-12-23")
+        self.assertIn("## 二、最近操作记录", md)
+        self.assertIn("现金分红", md)
+        self.assertIn("移动加权平均法", md)
+        data = build_dashboard_data(self.db, self.cfg, include_nav=False)
+        self.assertEqual(len(data["transactions"]), 7)
+        p2 = [p for p in data["positions"] if p["code"] == "000002"][0]
+        self.assertEqual(p2["in_transit"], 0.0)
+        self.assertEqual(p2["shares"], 40.0)
+
+    def test_validation_errors(self):
+        from backend.ledger import LedgerError, add_transaction
+
+        base = {"code": "000001", "kind": "buy", "date": "2026-12-24", "amount": 10, "shares": 10}
+        bad_cases = [
+            {},
+            {**base, "code": "999999"},
+            {**base, "kind": "unknown"},
+            {**base, "date": "2026-13-40"},
+            {**base, "date": "2099-01-01"},
+            {**base, "amount": "abc"},
+            {**base, "amount": -1},
+            {**base, "amount": 0},
+            {**base, "shares": -1},
+            {**base, "price": 0},
+            {"code": "000001", "kind": "sell", "date": "2026-12-24", "shares": 100.0001},
+            {"code": "000001", "kind": "sell", "date": "2026-12-24", "shares": 0},
+            {"code": "000001", "kind": "confirm", "date": "2026-12-24", "amount": 10, "shares": 10},
+            {"code": "000002", "kind": "confirm", "date": "2026-12-24", "amount": 100},
+            {"code": "000001", "kind": "dividend", "date": "2026-12-24", "amount": 0},
+            {"code": "000001", "kind": "dividend", "date": "2026-12-24", "amount": 10, "shares": 1},
+            {"code": "000001", "kind": "reinvest", "date": "2026-12-24"},
+            {**base, "note": "x" * 201},
+        ]
+        for payload in bad_cases:
+            with self.subTest(payload=payload):
+                with self.assertRaises(LedgerError):
+                    add_transaction(self.db, self.cfg, payload)
+        self.assertEqual(self._eff()["000001"].shares, 100.0)
+        self.assertEqual(self._eff()["000002"].in_transit, 50.0)
+
+    def test_void_transaction_and_reject_invalid_undo(self):
+        from backend.ledger import LedgerError, add_transaction, list_transactions, void_transaction
+
+        buy = add_transaction(self.db, self.cfg, {"code": "000001", "kind": "buy", "date": "2026-12-24", "amount": 12, "shares": 10})
+        self.assertEqual(self._eff()["000001"].shares, 110.0)
+        sell = add_transaction(self.db, self.cfg, {"code": "000001", "kind": "sell", "date": "2026-12-24", "shares": 105})
+        self.assertEqual(self._eff()["000001"].shares, 5.0)
+        # 撤销前面买入会导致后面卖出超卖 → 必须拒绝且不改账本
+        with self.assertRaises(LedgerError) as ctx:
+            void_transaction(self.db, self.cfg, buy["transaction"]["id"])
+        self.assertIn("无法撤销", str(ctx.exception))
+        self.assertEqual(self._eff()["000001"].shares, 5.0)
+        self.assertEqual(len(list_transactions(self.db, self.cfg)), 2)
+
+        # 先撤销后面的卖出，再撤销买入 → 回到期初 100 份
+        void_transaction(self.db, self.cfg, sell["transaction"]["id"])
+        self.assertEqual(self._eff()["000001"].shares, 110.0)
+        self.assertEqual(len(list_transactions(self.db, self.cfg)), 1)
+        void_transaction(self.db, self.cfg, buy["transaction"]["id"])
+        self.assertEqual(self._eff()["000001"].shares, 100.0)
+        self.assertEqual(len(list_transactions(self.db, self.cfg)), 0)
+        with self.assertRaises(LedgerError):
+            void_transaction(self.db, self.cfg, 99999)
+
+
 class TestTasks(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

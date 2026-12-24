@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .calc import portfolio_snapshot, valuation_tier
 from .config import Config
+from .ledger import list_transactions
 from .presenters import action_label, rule_name, signal_object
 from .radar import EVA_LABELS, build_radar, radar_table
 
@@ -68,8 +69,26 @@ def build_report(db, cfg: Config, date: str | None = None) -> tuple[str, str]:
             w(f"- 表现最差：{worst.holding.name}（{worst.holding.code}）{_fmt_pct(worst.ret)}")
             w("")
 
-    # 二、今日信号
-    w("## 二、今日信号")
+    # 二、最近操作记录
+    w("## 二、最近操作记录")
+    w("")
+    txns = list_transactions(db, cfg, limit=10)
+    if not txns:
+        w("_暂无操作记录。在实时看板「今日操作」里记录加仓、止盈、分红或在途确认后，会自动刷新此表。_")
+    else:
+        w("| 日期 | 基金 | 操作 | 金额（元） | 份额 | 已实现盈亏（元） | 备注 |")
+        w("|---|---|---|---:|---:|---:|---|")
+        for t in txns:
+            op = t["kind_label"] + ("（在途）" if t["pending"] else "")
+            amt = _fmt_money(t["amount"]) if t["amount"] > 0 else "—"
+            sh = f"{t['shares']:,.4f}" if t["shares"] > 0 else "—"
+            realized = _fmt_money(t["realized_pnl"]) if t.get("realized_pnl") is not None else "—"
+            note = str(t.get("note") or "").replace("|", "｜")
+            w(f"| {t['date']} | {t['name']}（{t['code']}） | {op} | {amt} | {sh} | {realized} | {note or '—'} |")
+    w("")
+
+    # 三、今日信号
+    w("## 三、今日信号")
     w("")
     signals = db.signals(date=report_date, limit=top_n)
     if not signals:
@@ -85,8 +104,8 @@ def build_report(db, cfg: Config, date: str | None = None) -> tuple[str, str]:
             w(f"| {rname} | {obj} | {act} | {msg} |")
     w("")
 
-    # 三、资产配置
-    w("## 三、资产配置 vs 目标")
+    # 四、资产配置
+    w("## 四、资产配置 vs 目标")
     w("")
     w("| 大类 | 市值（元） | 当前占比 | 目标占比 | 偏离 | 状态 |")
     w("|---|---:|---:|---:|---:|---|")
@@ -108,8 +127,8 @@ def build_report(db, cfg: Config, date: str | None = None) -> tuple[str, str]:
     w(f"**合计**：{snap['total_value']:,.2f} 元（目标比例合计 {sum(cfg.category_targets().values()):.0%}）")
     w("")
 
-    # 四、定投倍数
-    w("## 四、估值定投倍数")
+    # 五、定投倍数
+    w("## 五、估值定投倍数")
     w("")
     dca_rule = cfg.rule("valuation_dca")
     evas = db.latest_eva_map()
@@ -137,8 +156,8 @@ def build_report(db, cfg: Config, date: str | None = None) -> tuple[str, str]:
         w("> 倍数是相对你**每月基准定投额**的倍数，不是仓位建议；1.0x 表示按原计划投。")
     w("")
 
-    # 五、持仓明细
-    w("## 五、持仓明细（按市值降序）")
+    # 六、持仓明细
+    w("## 六、持仓明细（按市值降序）")
     w("")
     w("| 代码 | 基金 | 大类 | 平台 | 份额 | 最新净值 | 净值日期 | 日涨跌 | 市值（元） | 成本（元） | 盈亏（元） | 收益率 | 占比 |")
     w("|---|---|---|---|---:|---:|---|---:|---:|---:|---:|---:|---:|")
@@ -152,18 +171,18 @@ def build_report(db, cfg: Config, date: str | None = None) -> tuple[str, str]:
         )
     w("")
 
-    # 六、指数估值低位
-    w("## 六、指数估值低位雷达")
+    # 七、指数估值低位
+    w("## 七、指数估值低位雷达")
     w("")
     w(f"全部指数（{len(evas)} 个）中 PE 分位 < {low_pct:.0%} 的，按分位从低到高：")
     w("")
     low = build_radar(db, cfg, top_n=15, max_percentile=low_pct)
     w(radar_table(low))
     w("")
-    w("## 七、规则与口径说明")
+    w("## 八、规则与口径说明")
     w("")
     w("1. 估值分位来自蛋卷基金公开估值表（PE/PB 历史百分位，0~1），仅代表指数层面，不代表单只基金；标 ★ 表示与你持仓相关，代理指数只作近似参考。")
-    w("2. 盈亏 = 最新市值 − 累计净投入（买入 − 卖出 − 现金分红）；未计赎回费与个税，已持有份额的现金分红计为成本冲减。")
+    w("2. 盈亏 = 最新市值 − 持仓成本。持仓成本按移动加权平均法核算：买入（含在途）增加成本，卖出按份额比例减少对应成本，现金分红冲减成本，红利再投增加份额、成本不变；卖出已实现盈亏在操作记录中单列，未计赎回费与个税（金额均按实际收付口径填写）。")
     w("3. 所有信号只是按你预设规则的机械提示；QDII 净值通常 T+1 公布，日期以最后一期净值为准。")
     if rcfg.get("disclaimer"):
         w(f"4. {rcfg['disclaimer']}")

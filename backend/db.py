@@ -56,6 +56,20 @@ CREATE TABLE IF NOT EXISTS run_log (
     created_at TEXT,
     PRIMARY KEY (task, run_date)
 );
+CREATE TABLE IF NOT EXISTS txn (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    date TEXT NOT NULL,
+    code TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    amount REAL NOT NULL DEFAULT 0,
+    shares REAL NOT NULL DEFAULT 0,
+    price REAL,
+    note TEXT NOT NULL DEFAULT '',
+    voided INTEGER NOT NULL DEFAULT 0,
+    voided_at TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_txn_code_date ON txn(code, date);
 """
 
 
@@ -185,6 +199,32 @@ class Database:
             "state_json=excluded.state_json, updated_at=excluded.updated_at",
             (rule_id, key, last, json.dumps(payload, ensure_ascii=False), now_str()),
         )
+        self.conn.commit()
+
+    # ---------- 交易流水 ----------
+    def insert_txn(self, date: str, code: str, kind: str, amount: float, shares: float, price: float | None, note: str) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO txn(date,code,kind,amount,shares,price,note,voided,created_at) VALUES(?,?,?,?,?,?,?,0,?)",
+            (date, code, kind, amount, shares, price, note, now_str()),
+        )
+        self.conn.commit()
+        return int(cur.lastrowid)
+
+    def txns(self, active_only: bool = True) -> list[sqlite3.Row]:
+        sql = "SELECT * FROM txn"
+        if active_only:
+            sql += " WHERE voided=0"
+        sql += " ORDER BY date ASC, id ASC"
+        return list(self.conn.execute(sql).fetchall())
+
+    def void_txn(self, txn_id: int) -> bool:
+        cur = self.conn.execute("UPDATE txn SET voided=1, voided_at=? WHERE id=? AND voided=0", (now_str(), txn_id))
+        self.conn.commit()
+        return cur.rowcount > 0
+
+    def remove_txn(self, txn_id: int) -> None:
+        """仅用于插入后自检失败时回滚新流水。"""
+        self.conn.execute("DELETE FROM txn WHERE id=?", (txn_id,))
         self.conn.commit()
 
     # ---------- 运行日志 ----------

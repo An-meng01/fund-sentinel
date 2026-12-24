@@ -9,6 +9,7 @@ from typing import Any
 from .calc import portfolio_snapshot, valuation_tier
 from .config import Config
 from .db import Database
+from .ledger import list_transactions
 from .presenters import action_label, rule_name, signal_object
 from .radar import EVA_LABELS, build_radar
 
@@ -153,6 +154,7 @@ def build_dashboard_data(db: Database, cfg: Config, include_nav: bool = False) -
         "categories": categories,
         "positions": positions,
         "signals": signals,
+        "transactions": list_transactions(db, cfg, limit=30),
         "dca": dca,
         "radar": radar_out,
         "thresholds": {
