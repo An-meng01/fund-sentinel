@@ -260,22 +260,23 @@ CREATE INDEX IF NOT EXISTS idx_dca_exec_plan ON dca_exec(plan_id, date);
 
 | 操作 | 方法 | 说明 |
 |---|---|---|
-| 初始化 | `Database(path)` | 建目录、`executescript(SCHEMA)`、`_migrate()` 幂等补列（`txn.fee_rate`）、`commit` |
+| 初始化 | `Database(path)` | 建目录、WAL/busy_timeout/foreign_keys、`executescript(SCHEMA)`（9 表，含 `schema_migrations`）、`_migrate()` 幂等补列（`txn.fee_rate/source/source_ref`）与唯一幂等索引、归档 `drawdown_buy` 信号/状态、记录迁移版本 |
 | 净值写入 | `upsert_nav(rows)` | 批量 `executemany` + 单次 `commit`；空列表返回 0 |
 | 净值读取 | `nav_history / latest_nav / latest_nav_map / nav_on_or_before / nav_on_or_after` | 只读；`nav_on_or_after(code, date, end)` 取当日或之后首个有效单位净值，用于 T 日买入自动确认 |
 | 估值写入 | `upsert_index_eva(rows)` | 批量 `executemany` + `commit` |
 | 估值读取 | `latest_eva_map / latest_eva` | 每指数最新快照 |
-| 信号写入 | `add_signal(...)` | `INSERT OR IGNORE`，返回是否新增 |
-| 信号读取 | `signals(date=None, limit=50) / signal_dates()` | 按 `id DESC` 最新优先 |
+| 信号写入 | `add_signal(...) / supersede_signals(date)` | `INSERT OR IGNORE` 返回是否新增；`supersede_signals` 把当日 `status='new'` 标为 `superseded`（账本变化重算前调用） |
+| 信号读取 | `signals(date=None, limit=50, rule_ids=None, include_inactive=False) / signal_dates()` | 默认只返回 `status='new'`；报告/看板/推送传 `KNOWN_RULE_IDS` 过滤旧规则 |
 | 状态读写 | `get_state / set_state` | UPSERT，`state_json` 自动 JSON 序列化 |
 | 运行日志 | `log_run` | UPSERT，`detail[:2000]` |
-| 流水写入 | `insert_txn(date, code, kind, amount, shares, price, note, fee_rate=0)` → `id` | 单条 `INSERT` + `commit` |
+| 流水写入 | `insert_txn(..., fee_rate=0, source='manual', source_ref=None)` → `id`；`txn_by_source_ref(source, source_ref)` | 单条 `INSERT`；`(source, source_ref)` 唯一部分索引保证 DCA 幂等 |
 | 流水读取 | `txns(active_only=True)` | 默认只取 `voided=0`，按 `date ASC, id ASC`（重放顺序）；`ledger.list_transactions` 再按倒序取最近 N 条 |
+| 事务上下文 | `with db.transaction():` | 最外层 `BEGIN IMMEDIATE`，内部 `_commit()` 延后到最外层提交；异常整体回滚（DCA 写入 `txn` + `dca_exec` 使用） |
 | 流水撤销 | `void_txn(id)`、`remove_txn(id)` | `void_txn` 置 `voided=1` + `voided_at`（软删除）；`remove_txn` 仅用于插入后自检失败回滚，不对外 |
 | 定投计划 | `insert_dca_plan / get_dca_plan / dca_plans / update_dca_plan` | 计划 CRUD（`enabled_only` 可选） |
 | 定投执行 | `insert_dca_exec / dca_execs / dca_exec(plan_id, date)` | `(plan_id, date)` 唯一；查询执行记录并关联流水 `voided` 状态 |
 
-- 每次写操作立即 `commit()`（自动提交、无长事务）；SQLite 单文件，写入并发由 CLI 单进程 + Web `_TASK_LOCK` 串行保证。
+- 未处于 `transaction()` 时每次写操作立即提交；处于事务上下文时统一在最外层提交/回滚。SQLite 单文件并启用 WAL/busy_timeout，写入并发仍由 CLI 单进程 + Web `_TASK_LOCK` 串行保证。
 - `Database` 实现 `__enter__/__exit__`，CLI 与 Web 都使用 `with Database(cfg.db_path) as db:`。
 
 ## 5. 当前数据规模（2026-12-24 快照）
@@ -295,7 +296,7 @@ CREATE INDEX IF NOT EXISTS idx_dca_exec_plan ON dca_exec(plan_id, date);
 ## 6. 变更与迁移约定（重要）
 
 1. **禁止**在没有迁移方案与用户确认的情况下删除表/字段或改写历史数据。
-2. 当前无 `schema_version` 表；新增表可用 `CREATE TABLE IF NOT EXISTS`。若需变更既有表结构（加列/改约束），必须先补一个幂等的轻量迁移函数（例如 `PRAGMA table_info(...)` 检查后再 `ALTER TABLE`），并在 `CHANGELOG.md` 与 `DATABASE.md` 记录；涉及数据回填时先备份 `data/fundmon.db`。
+2. 已新增 `schema_migrations(version, applied_at)` 记录已应用版本（当前 1、2）；新增表可用 `CREATE TABLE IF NOT EXISTS`。若需变更既有表结构（加列/改约束），必须先补一个幂等的轻量迁移函数（例如 `PRAGMA table_info(...)` 检查后再 `ALTER TABLE`），并在 `CHANGELOG.md` 与 `DATABASE.md` 记录；涉及数据回填时先备份 `data/fundmon.db`。
 3. 排查/刷新当日信号时可执行（确认影响后再操作）：
    ```sql
    DELETE FROM signal WHERE date = 'YYYY-MM-DD';
@@ -304,3 +305,10 @@ CREATE INDEX IF NOT EXISTS idx_dca_exec_plan ON dca_exec(plan_id, date);
    修改组合宇宙（增删持仓）后若需重算当日再平衡信号，通常需要清理 `signal` 与 `rule_state` 后重跑 `python -m backend check`。
 4. 测试必须使用临时目录的独立数据库（`tests/test_core.py: make_env`），严禁触碰 `data/fundmon.db`。
 5. 真实持仓只存在 `config/funds.yaml`（已忽略）；数据库与报告虽也在忽略目录，仍需避免把个人金额贴到 issue/日志/仓库。
+
+## 7. v0.10.1 技术审计迁移说明
+
+- 新增列：`txn.source TEXT NOT NULL DEFAULT 'manual'`、`txn.source_ref TEXT`；新增唯一部分索引 `idx_txn_source_ref(source, source_ref) WHERE source_ref IS NOT NULL AND source_ref <> ''`。
+- 新库 `txn.kind`、`dca_plan.frequency` 带 CHECK，`dca_exec.txn_id` 带外键 `REFERENCES txn(id)`；旧库通过幂等加列/索引迁移，不重建表。
+- `_migrate()` 将 `rule_id='drawdown_buy'` 的 `status='new'` 信号标记为 `archived`，并删除该旧规则的 `rule_state`；其他历史行不改写。
+- `txn.pending` 不是数据库列：由 `ledger._resolve_pending_buys` 结合自动确认/手动确认 FIFO 动态派生，手动确认覆盖后原买入不再标记在途。

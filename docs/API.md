@@ -2,7 +2,7 @@
 
 > 更新日期：2026-12-24
 > 实现位置：`backend/web.py`（HTTP 传输）、`backend/dashboard.py`（视图数据与静态快照）、`backend/tasks.py`（任务编排）、`backend/cli.py`（命令行）
-> 适用版本：v0.10（昨日买入自动确认 / 申购费率 / 顶部多页导航）
+> 适用版本：v0.10.1（在 v0.10 基础上加固 Web 请求体/Origin/错误响应，不改变业务接口字段）
 
 ## 1. HTTP 服务
 

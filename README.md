@@ -4,7 +4,7 @@
 
 - **不接支付宝/天天基金、不碰你的账户和钱**：本工具只读公开数据（天天基金净值、蛋卷指数估值），所有买入/卖出都需要你自己在支付宝或天天基金里手动操作。
 - **不依赖重型框架**：纯 Python 3.10+，唯一第三方依赖是 `PyYAML`，数据存本地 SQLite，不需要 Docker、不需要数据库服务。
-- **规则透明可改**：所有买卖规则都写在 `config/rules.yaml` 里，你可以自己改阈值，而不是被黑箱模型牵着走。
+- **规则透明可改**：规则开关、冷却期、止盈档位、再平衡带宽等阈值都集中在 `config/rules.yaml`；少数组件常量（如网格三档资金权重 20%/30%/50%）写在 `backend/strategy.py` / `rules.py`，修改需改代码。
 
 > ⚠️ 本工具输出仅为基于公开数据的规则化提示，**不构成投资建议**；基金有风险，投资需谨慎。
 
@@ -314,7 +314,7 @@ fund_platform/
 ├── frontend/
 │   └── index.html             # 单页前端（CSS/JS 全内联，无外部依赖）
 ├── config/
-│   ├── funds.example.yaml     # 持仓模板（份额/成本置 0）
+│   ├── funds.example.yaml     # 虚构持仓模板（代码/名称/份额均为示例，不对应真实账户）
 │   ├── funds.yaml             # 你的真实持仓（.gitignore，不入库）
 │   ├── rules.yaml             # 六类规则
 │   ├── strategy.example.yaml  # 逐只策略/网格预算模板
@@ -324,7 +324,7 @@ fund_platform/
 │   ├── daily.bat              # Windows 每日执行脚本
 │   ├── start_dashboard.bat    # 双击启动 Web 看板
 │   └── register_task.ps1      # 注册任务计划
-├── tests/test_core.py         # 37 个离线单元测试（账本、自动确认、费率、定投、逐只策略、网格、Web 接口、任务编排）
+├── tests/test_core.py         # 48 个离线单元测试（账本、自动确认、费率、定投事务、逐只策略、网格、配置校验、Web 接口、任务编排）
 ├── data/, reports/, logs/     # 运行时生成（均不入库）
 └── README.md
 ```
@@ -334,7 +334,7 @@ fund_platform/
 ## 8. 开发与测试
 
 ```powershell
-python -m unittest discover -s tests -v   # 37 个离线测试，不访问网络（含账本、自动确认、费率、定投与逐只策略）
+python -m unittest discover -s tests -v   # 48 个离线测试，不访问网络（含账本、自动确认、费率、定投事务、逐只策略与审计回归）
 python -m backend daily                   # 端到端跑一遍
 ```
 
@@ -354,6 +354,7 @@ SQLite 表：`nav`（净值）、`index_eva`（估值快照）、`signal`（信�
 - [x] v0.8 交易流水 / 今日操作录入（实时看板手工表单 + SQLite 账本 + 移动加权成本重算 + 自动刷新分析与撤销）
 - [x] v0.9 定投计划自动写入 + 逐只投资策略（角色化方案、慢网格锚点与三档、金额元+占比、主动复核、限购基金只定投不网格）
 - [x] v0.10 昨日买入按交易日净值自动确认 + 申购费率（外扣法）+ 顶部多展示页导航（总览 / 持仓 / 策略 / 交易 / 定投）
+- [x] v0.10.1 技术审计修复：虚构持仓模板、网格幽灵卖出、定投单事务+幂等键、旧信号归档/失效、策略不重复喊买、手动确认清除在途、状态/配置校验、解析与 Web 加固（48 个离线测试）
 - [ ] 后续版本（交易明细批量导入、回测与自建分位、资金预算分配、历史报告浏览）见 [`docs/ROADMAP.md`](docs/ROADMAP.md) 与 [`project-memory/TASKS.md`](project-memory/TASKS.md)
 
 ---
