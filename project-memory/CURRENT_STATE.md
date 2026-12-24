@@ -1,7 +1,7 @@
 # 当前项目状态（CURRENT_STATE）
 
 > 最后更新：2026-12-24
-> 对应最新提交：v0.10.1 技术审计修复（交易/状态一致性、隐私、配置与 Web 加固，48 个离线测试）；上一版为 v0.10 自动确认 + 费率 + 顶部多展示页。
+> 对应最新版本：v0.11.0 逐只策略 2.0（逐只画像/规则文本、自定义触发、预算与仓位上限；大类超配不再冻结单只策略，51 个离线测试）；上一版为 v0.10.1 技术审计修复。
 > 维护要求：每次任务完成后更新本节状态、验证结果与最新提交。
 
 ## 1. 项目基本信息
@@ -14,13 +14,13 @@
 | Git 用户 | `An-meng01` / 邮箱见 git config |
 | Python | Python 3.13.16（要求 ≥ 3.10） |
 | 唯一第三方依赖 | `PyYAML>=6.0` |
-| 版本号 | `backend/__init__.py: __version__ = "0.10.1"`；`pyproject.toml` 动态读取该值（单一来源） |
+| 版本号 | `backend/__init__.py: __version__ = "0.11.0"`；`pyproject.toml` 动态读取该值（单一来源） |
 | 入口命令 | `python -m backend <command>`（`pip install -e .` 后另有 `fundmon` 控制台脚本） |
 | 前端入口 | `frontend/index.html`（`backend/dashboard.py` 读取渲染，`backend/web.py` 提供 HTTP 服务） |
 | 后端目录 | `backend/`（原 `fundmon/` 已整体迁移，旧目录已不存在） |
 | 运行数据 | `data/fundmon.db`、`logs/`、`reports/`（均 `.gitignore`） |
 | 真实持仓配置 | `config/funds.yaml`（`.gitignore`，未入库；`config/funds.example.yaml` 已在 v0.10.1 替换为 5 只虚构示例，与真实代码零重叠） |
-| 真实策略配置 | `config/strategy.yaml`（`.gitignore`，含个人逐只角色与网格预算，未入库；模板 `config/strategy.example.yaml`） |
+| 真实策略配置 | `config/strategy.yaml`（`.gitignore`，含个人逐只角色、画像/规则、预算/上限与 `triggers`，未入库；模板 `config/strategy.example.yaml` 已同步新字段） |
 
 ## 2. 当前数据状态（2026-12-24 本地库）
 
@@ -40,25 +40,26 @@
 
 大类占比（本机 2026-12-24 快照）：债券明显超配、A股卫星超配、海外QDII 在目标带内略低配、A股宽基低配、黄金低配；`category_targets` 仍为 40/20/8/22/10 草案，未改（具体数值见本地日报）。
 
-当前真实策略只读快照（2026-12-24，真实库未写入）：33 只基金均有逐只策略建议，动作分布为 `sell 2 / dca 5 / review 10 / pause 11 / hold 5`；其中 3 只限购 QDII 均为 `dca_limited` 且无网格。具体金额只在本地面板查看，不写入仓库文档。
+当前真实策略只读快照（2026-12-24，真实库未写入）：33 只基金均有逐只策略建议，动作分布为 `sell 3 / dca 4 / review 10 / pause 6 / hold 10 / buy 0`；其中 3 只触发“同基金合并超上限减仓”，自定义触发全部处于等待/观察状态；3 只限购 QDII 为 `dca_limited` 且无网格；主动基金不网格。具体金额/预算只在本地面板查看，不写入仓库文档。
 
-## 3. 架构与文档现状（v0.10 自动确认 + 费率 + 顶部多展示页完成）
+## 3. 架构与文档现状（v0.11.0 逐只策略 2.0 完成）
 
 - `AGENTS.md`：用户提供的完整项目开发规范 + 本项目文档/目录地图。
-- `docs/`：`PRODUCT.md`、`ARCHITECTURE.md`、`DATABASE.md`、`API.md`、`DECISIONS.md`（D001–D016：D012 交易账本、D013 逐只策略与慢网格、D014 定投计划、D015 自动确认与费率、D016 顶部多展示页）、`ROADMAP.md`（v0.10 已勾选，回测顺延 v0.11）、`ARCHITECTURE_REVIEW.md`（含 v0.10 复查）。
+- `docs/`：`PRODUCT.md`、`ARCHITECTURE.md`、`DATABASE.md`、`API.md`、`DECISIONS.md`（D001–D018：D012 交易账本、D013 逐只策略与慢网格、D014 定投计划、D015 自动确认与费率、D016 顶部多展示页、D017 技术审计修复、D018 逐只策略 2.0）、`ROADMAP.md`（v0.11.0 已完成，回测顺延 v0.12、资金规划顺延 v0.13）、`ARCHITECTURE_REVIEW.md`（含 v0.10 复查）。
 - `project-memory/`：本文件、`TASKS.md`、`CHANGELOG.md`、`HANDOFF.md`。
-- 代码结构（v0.9 新增策略与定投两个领域模块）：
+- 代码结构（v0.9 新增策略与定投两个领域模块，v0.11 扩展策略引擎）：
   - `backend/ledger.py`：交易账本唯一实现（流水重放、有效持仓、移动加权成本、在途、已实现盈亏、校验、软删除撤销）；v0.10 新增 `_resolve_pending_buys / _resolved_replay`：昨日及更早未确认买入按申请日或下一交易日首个有效净值动态确认份额，手动确认优先且不重复计，支持外扣法 `fee_rate`。
   - `backend/db.py`：`_migrate()` 幂等为 `txn` 补 `fee_rate` 列；新增 `nav_on_or_after(code, date, end)`。
   - `backend/dca.py`：定投计划领域模块（CRUD、交易日判定、到期写入在途买入流水、幂等执行 `dca_exec`、活跃日投汇总）。
-  - `backend/strategy.py`：逐只策略领域模块（7 种角色、慢网格锚点/步长/三档、风险预算、主动复核、锚点保护与历史）。
-  - `backend/rules.py`：六类规则（`valuation_dca` 用 PE/PB 综合分仅 `core_value`、`grid` 状态机、`active_review`、`take_profit`、`rebalance` 5/25 带宽、`position_cap` A/C 合并），删除旧 `drawdown_buy`。
+  - `backend/strategy.py`：逐只策略领域模块（7 种角色、慢网格锚点/步长/三档、风险预算、主动复核、锚点保护与历史）；v0.11 新增 `_unit_series / _ma_at / _evaluate_trigger / _evaluate_triggers`，输出逐只 `strategy_budget_yuan / budget_used_yuan / budget_remaining_yuan / budget_basis / profile / thesis / indicators / buy_rule / sell_rule / exit_rule / triggers`，支持 `nav_below / nav_above / ma_above` 触发与同基金合并超上限减仓。
+  - `backend/config.py`：v0.11 扩展 `_ALLOWED_STRATEGY_FIELDS`（新增 `strategy/profile/thesis/indicators/buy_rule/sell_rule/exit_rule/budget_yuan/triggers`）与 `_ALLOWED_TRIGGER_FIELDS / _ALLOWED_MA` 校验；买入 trigger 必填 `amount_yuan`，卖出 `amount_yuan` 与 `ratio` 二选一。
+  - `backend/rules.py`：六类规则（`valuation_dca` 用 PE/PB 综合分仅 `core_value`、`grid` 状态机、`active_review`、`take_profit`、`rebalance` 5/25 带宽、`position_cap` A/C 合并），删除旧 `drawdown_buy`；v0.11 移除 `rule_grid` 的 `cat_over` 买入阻断。
   - `backend/presenters.py`：信号展示唯一来源（新增网格/主动复核规则与动作文案）。
   - `backend/dashboard.py`：看板数据组装新增 `dca_plans / strategies / strategy_summary`，静态快照仍全内嵌。
   - `backend/tasks.py`：任务编排唯一实现（`TASKS` 增加 `dca`，daily = update→dca→check→report→push；新增定投增改停与重设锚点任务封装）。
   - `backend/web.py` 只保留 HTTP 传输层，新增 `/api/dca-plans` GET/POST/PATCH/DELETE 与 `/api/strategy/reset-anchor`；`cli.py` 新增 `dca` 子命令。
-  - 前端 `frontend/index.html`（2,085 行）：新增顶部吸顶标签导航（总览 / 持仓 / 策略 / 交易 / 定投）+ hash 路由 + 数量徽标 + 键盘与移动端支持；卡片按 `data-page` 分组显隐，交易/定投页全宽，切回总览重绘净值 canvas；交易表单新增申购费率（%）与自动确认 chip，在途确认可确认额度包含可覆盖的自动确认买入；离线快照隐藏交易/定投标签。
-- 代码目录：`backend/`（20 个 .py，含 `fetch/`）、`frontend/index.html`（2,085 行，0 外部 URL）、`tests/test_core.py`（37 个用例）、`scripts/`、`config/`。
+  - 前端 `frontend/index.html`（2,117 行）：顶部吸顶标签导航（总览 / 持仓 / 策略 / 交易 / 定投）+ hash 路由 + 数量徽标 + 键盘与移动端支持；卡片按 `data-page` 分组显隐，交易/定投页全宽，切回总览重绘净值 canvas；策略卡展示预算/已用/剩余、触发条件 chip（买/卖、参考位、金额、状态、预算限制）与可展开的完整规则文本；离线快照隐藏交易/定投标签。
+- 代码目录：`backend/`（20 个 .py，含 `fetch/`）、`frontend/index.html`（2,117 行，0 外部 URL）、`tests/test_core.py`（51 个用例）、`scripts/`、`config/`。
 - 计划任务 `FundSentinel`：每天 21:20 执行 `E:\fund_platform\scripts\daily.bat`（`python -m backend daily`，无需重新注册）。
 - 桌面快捷方式 `基金哨兵看板.lnk` → `scripts/start_dashboard.bat`（`python -m backend serve`）。
 - 当前无常驻看板服务进程（验证后已停止并确认 8765 空闲）。
@@ -67,7 +68,7 @@
 
 ```powershell
 Set-Location E:\fund_platform
-python -m unittest discover -s tests -v    # 37 个离线测试
+python -m unittest discover -s tests -v    # 51 个离线测试
 python -m backend status                   # 配置/数据库/持仓概况
 python -m backend update                   # 抓净值 + 估值（约 40 秒，需外网）
 python -m backend check                    # 跑规则
@@ -75,6 +76,12 @@ python -m backend report                   # 生成日报
 python -m backend dashboard                # 生成 reports/dashboard.html
 python -m backend serve                    # 本地看板 127.0.0.1:8765
 ```
+
+本轮 v0.11.0 实际验证（2026-12-24）：
+- `python -m unittest discover -s tests -q`：51 个用例全部通过（离线，约 6 秒）；新增 3 个用例覆盖自定义 `nav_above` 触发/预算/大类超配不冻结、`nav_below` 次日不重复、网格不被大类超配阻断、非法 trigger 校验；`python -m compileall -q backend tests` 通过；前端内联脚本提取后 `node --check` 通过。
+- 真实配置 `load_config()` 与只读 `build_strategies`：33 只基金均成功生成；动作分布 `sell 3 / dca 4 / review 10 / pause 6 / hold 10 / buy 0`；超上限减仓 3 只，自定义触发均处于等待/观察状态；真实库未写入、真实策略文件未入库。
+- 临时离线看板快照 + `shot.py` 无头浏览器：`consoleErrors: 0`、`markupIntegrity PASS`，33 个策略卡 `details` 规则详情渲染、预算/已用/剩余文案正常；临时预览文件已删除。
+- `config/strategy.example.yaml` 已同步新字段与 trigger 示例。
 
 本轮 v0.10 实际验证（2026-12-24）：
 - `python -m unittest discover -s tests -q`：37 个用例全部通过（离线，约 25 秒）；新增 4 个自动确认/交易日顺延/费率/手动覆盖/列迁移用例与 2 项非法费率断言；`node --check` 检查前端脚本语法通过。
@@ -129,7 +136,7 @@ v0.6 重构后验证记录（同一数据基线，2026-12-24）：
 3. **仓库可见性**：GitHub 仓库当前 public；`funds.yaml`、数据库、报告、交易流水已本地忽略；是否改 private 由用户决定。
 4. **是否启用真实交易记账**：账本目前为空（期初仍来自 `funds.yaml`）；用户第一笔真实操作由用户自行在前端录入，或用户明确提供脱敏数据做回放对账。
 5. **定投每日最大额度**：用户尚未在实时看板「定投计划」填写纳指/标普限购基金的每日最大额；真实库尚未创建计划。`019172` 与 `016452` 同指数是否分别定投或二选一由用户决定。
-6. **逐只策略预算与角色**：`config/strategy.yaml` 已按用户持仓建立角色与网格预算，但这是本地个人配置、未提交；用户可在使用中调整网格预算/步长或角色，不建议未确认前替用户修改真实预算。
+6. **逐只策略预算与触发位**：`config/strategy.yaml` 已按逐只画像/持仓逻辑/规模/限购信息与网格配置重写（本地个人配置、未提交）；具体预算、触发净值与上限由用户按实际资金与风险偏好微调，不建议未确认前替用户调整真实触发位。
 
 ## 7. 隐私红线（每次提交前必查）
 

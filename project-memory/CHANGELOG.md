@@ -3,6 +3,30 @@
 > 格式参考 Keep a Changelog；按版本倒序记录。提交哈希以 `git log` 为准。
 > 更新日期：2026-12-24
 
+## [v0.11.0] — 2026-12-24 — 逐只策略 2.0
+
+### Added
+
+- **逐只策略字段**：`config/strategy.yaml` 的每只基金可配置 `strategy / profile / thesis / indicators / buy_rule / sell_rule / exit_rule / budget_yuan / max_weight / triggers`；`config.py` 扩展白名单与校验（`_ALLOWED_TRIGGER_FIELDS / _ALLOWED_MA`，买入 trigger 必填 `amount_yuan`，卖出 `amount_yuan` 与 `ratio` 二选一，`nav/ma/days/ratio` 合法性检查）。
+- **自定义触发引擎**：`strategy.py` 新增 `_unit_series / _ma_at / _evaluate_trigger / _evaluate_triggers`，支持 `nav_below`（回踩买入/跌破卖出）、`nav_above`（站上确认/止盈）、`ma_above`（连续 N 日收盘不低于均线）；采用穿越/首次达标语义，静态价位只在穿越当天触发、均线只在刚好达标当天触发一次，之后显示“已站稳（不追）/已在区间（不重复）”；输出 `status / threshold_nav / distance_pct / amount_yuan / raw_amount_yuan / budget_limited / budget_blocked`。
+- **预算与仓位上限**：每只基金输出 `strategy_budget_yuan / budget_used_yuan / budget_remaining_yuan / budget_basis`；配置 `budget_yuan` 按持仓成本占用，未配置时按 `max_weight × 总资产` 的当前市值口径；买入触发金额不超过剩余预算；同基金 A/C 合并超过 `max_weight` 时，主动/核心/网格/黄金分支统一给出“超上限减仓”（按超出市值，不清仓）。
+- **策略卡与规则详情**：`frontend/index.html` 策略卡展示预算/已用/剩余、触发条件 chip（买/卖、参考位、金额、状态、预算限制），新增 `<details>` “查看完整规则与观察指标”（基金画像、持仓逻辑、观察指标、买入/加仓、止盈/减仓、退出规则）；卖出 chip 红色样式。
+- **模板与测试**：`config/strategy.example.yaml` 同步新字段与 trigger 示例；新增 3 个离线测试（自定义 `nav_above` 触发/预算/大类超配不冻结、次日不重复、网格不被大类超配阻断、非法 trigger 校验），总用例 48 → 51。
+
+### Changed
+
+- **大类定位降级为风险提示**：`rules.rule_grid` 移除 `cat_over` 买入阻断，网格买入只受估值、仓位上限与止盈冲突约束；大类超配仅做再平衡提示与策略卡标记，不再清零单只基金预算。
+- **分角色落地**：主动基金不网格，按“超上限减仓 → 自定义卖/买 → 深回撤复核 → 等待策略触发/季度复核”顺序；网格/核心/黄金保留慢网格，自定义卖出不覆盖网格卖出，自定义买入可覆盖持有/估值定投/暂停；观察仓支持回踩补至 1%；债券与限购 QDII 仍不设网格。
+- **报告与版本**：`report.py` 策略表展示预算/已用/剩余并更新网格/自定义触发口径说明；版本号 `0.10.1 → 0.11.0`。
+- **真实策略配置**：`config/strategy.yaml` 已按逐只画像/持仓逻辑/规模/限购信息与保留的网格配置重写（本地忽略，不入库；不记录个人金额/预算到仓库）。
+- **文档**：同步 `docs/{PRODUCT,ARCHITECTURE,API,DECISIONS(D018),ROADMAP}.md`、`README.md` 与 `project-memory/` 四件套。
+
+### Verified
+
+- `python -m unittest discover -s tests -q`：51 个用例全部通过（离线，约 6 秒）；`python -m compileall -q backend tests` 通过；前端内联脚本 `node --check` 通过。
+- 真实 `load_config()` 与只读 `build_strategies`：33 只基金均成功生成，动作分布 `sell 3 / dca 4 / review 10 / pause 6 / hold 10 / buy 0`；3 只触发超上限减仓，自定义触发均处于等待/观察状态；真实库未写入。
+- 临时离线看板快照 + 无头浏览器：`consoleErrors: 0`、`markupIntegrity PASS`，33 个策略卡规则详情与预算文案渲染正常。
+
 ## [v0.10.1] — 2026-12-24 — 技术审计修复
 
 ### Fixed
