@@ -9,17 +9,20 @@ from typing import Any
 
 RULE_NAMES: dict[str, str] = {
     "valuation_dca": "估值定投倍数",
+    "grid": "慢网格",
+    "active_review": "主动基金复核",
     "take_profit": "止盈阶梯",
     "rebalance": "大类再平衡",
-    "drawdown_buy": "回撤加仓",
     "position_cap": "单只仓位上限",
 }
 
 ACTION_LABELS: dict[str, str] = {
     "rebalance_buy": "买入/补仓",
     "rebalance_sell": "减仓/停止加仓",
-    "drawdown_buy": "回撤加仓",
     "position_cap": "仓位上限",
+    "grid_rebase": "网格锚点复核更新",
+    "active_trim": "超风险上限减仓",
+    "active_review_drawdown": "回撤复核（不补仓）",
 }
 
 
@@ -33,6 +36,10 @@ def action_label(action: str) -> str:
         return f"定投 {action[4:]}"
     if action.startswith("take_profit_t"):
         return f"分批止盈（第 {action[-1]} 档）"
+    if action.startswith("grid_buy_l"):
+        return f"网格买入（第 {action[-1]} 档）"
+    if action.startswith("grid_sell_l"):
+        return f"网格反弹卖出（第 {action[-1]} 档）"
     return ACTION_LABELS.get(action, action)
 
 

@@ -1,10 +1,20 @@
-"""规则引擎：把配置里的规则跑成今天的信号（只提示，不交易）。"""
+"""规则引擎：把配置里的规则跑成今天的信号（只提示，不交易）。
+
+与 v0.8 的差异：
+- valuation_dca 改用 PE/PB 综合分，且只作用于 core_value（宽基核心）角色；
+- 新增 grid：慢网格，按锚点/步长/档位产生买入与反弹卖出提示（状态机跟踪未卖档位）；
+- 新增 active_review：主动基金回撤/超风险上限时要求复核，不盲目喊加仓；
+- rebalance 使用 5/25 带宽（目标≥20% 用 5 个百分点，小仓位用目标 25%）；
+- position_cap 按同基金 A/C 合并计算，避免拆份额规避上限；
+- 删除旧的 drawdown_buy（与网格重复，且对无指数的主动基金无信号）。
+"""
 from __future__ import annotations
 
 from datetime import date as _date
 from datetime import datetime
 
-from .calc import drawdown_from_high, portfolio_snapshot, valuation_tier
+from . import strategy
+from .calc import portfolio_snapshot, rebalance_band, valuation_score, valuation_tier
 from .config import Config
 from .db import Database
 
@@ -31,7 +41,7 @@ def _emit(db: Database, out: list[dict], today: str, rule_id: str, fund_code: st
 
 
 # --------------------------------------------------------------------------- #
-# 1) 估值定投倍数
+# 1) 估值定投倍数（仅核心宽基，PE/PB 综合分）
 # --------------------------------------------------------------------------- #
 def rule_valuation_dca(db: Database, cfg: Config, rule: dict, today: str, snap: dict, out: list[dict]) -> None:
     evas = db.latest_eva_map()
@@ -39,10 +49,14 @@ def rule_valuation_dca(db: Database, cfg: Config, rule: dict, today: str, snap: 
     cooldown = int(rule.get("cooldown_days", 5))
     for b in rule.get("bindings") or []:
         idx, fund = b.get("index"), str(b.get("fund", ""))
+        h = hmap.get(fund)
+        if h is None or strategy.holding_role(cfg, h) != "core_value":
+            continue  # 网格/限额定投/主动/债券/黄金不套用估值定投倍数
         eva = evas.get(idx)
-        if not eva or eva["pe_pct"] is None:
+        score = valuation_score(eva)
+        if score is None:
             continue
-        tier = valuation_tier(cfg.rules, eva["pe_pct"])
+        tier = valuation_tier(cfg.rules, score)
         if not tier:
             continue
         mult = float(tier.get("mult", 1.0))
@@ -52,12 +66,12 @@ def rule_valuation_dca(db: Database, cfg: Config, rule: dict, today: str, snap: 
         st = db.get_state(rule["id"], key) or {}
         if _in_cooldown(st, today, cooldown):
             continue
-        h = hmap.get(fund)
-        fname = h.name if h else fund
+        pe_txt = f"{eva['pe_pct']:.0%}" if eva["pe_pct"] is not None else "—"
+        pb_txt = f"{eva['pb_pct']:.0%}" if eva["pb_pct"] is not None else "—"
         msg = (
-            f"{eva['name']}（{idx}）PE分位 {eva['pe_pct']:.0%} · {tier.get('label', '')} → "
-            f"「{fname}」（{fund}）本月定投按 {mult:g}x 执行"
-            + ("（指数为近似代理，仅作参考）" if (h and h.index_proxy) else "")
+            f"{eva['name']}（{idx}）估值综合分 {score:.0%}（PE {pe_txt} / PB {pb_txt}）· {tier.get('label', '')} → "
+            f"「{h.name}」（{fund}）本月定投按 {mult:g}x 执行"
+            + ("（指数为近似代理，仅作参考）" if h.index_proxy else "")
         )
         if _emit(db, out, today, rule["id"], fund, f"dca_{mult:g}x", msg):
             st["last_fired"] = today
@@ -65,7 +79,147 @@ def rule_valuation_dca(db: Database, cfg: Config, rule: dict, today: str, snap: 
 
 
 # --------------------------------------------------------------------------- #
-# 2) 止盈阶梯（状态机）
+# 2) 慢网格（状态机：锚点固定，破档买入提示，反弹一格卖一格）
+# --------------------------------------------------------------------------- #
+def rule_grid(db: Database, cfg: Config, rule: dict, today: str, snap: dict, out: list[dict]) -> None:
+    evas = db.latest_eva_map()
+    total = float(snap.get("total_value") or 0.0)
+    ref_date = strategy.ref_date(cfg, snap)
+    for p in snap["positions"]:
+        h = p.holding
+        role = strategy.holding_role(cfg, h)
+        if role not in ("core_value", "grid", "gold"):
+            continue
+        spec = strategy.fund_spec(cfg, h.code)
+        budget = float(spec.get("grid_budget") or 0.0)
+        if budget <= 0:
+            continue  # 预算为 0 = 网格暂停，不产生买入信号
+        nav_row = db.latest_nav(h.code)
+        if nav_row is None or nav_row["unit"] is None:
+            continue
+        nav = round(float(nav_row["unit"]), 4)
+        nav_date = str(nav_row["date"])
+
+        stored = db.get_state(strategy.GRID_STATE_RULE, h.code)
+        if not stored or stored.get("anchor") is None:
+            state = strategy.new_grid_state(cfg, h, db, ref_date)
+            if state.get("anchor") is None:
+                continue
+            db.set_state(strategy.GRID_STATE_RULE, h.code, state)
+        else:
+            state = strategy.load_grid_state(db, cfg, h, ref_date)
+
+        eva = evas.get(h.tracked_index) if h.tracked_index else None
+        rebase = strategy.maybe_rebase_grid(db, cfg, h, nav, nav_date, today, eva)
+        if rebase is not None:
+            msg = (
+                f"「{h.name}」（{h.code}）满网格复核周期，锚点由 {rebase['old_anchor']:.4f} 上移至 {rebase['new_anchor']:.4f}"
+                f"（步长 {rebase['step']:.1%}）；已清空未卖档位记录。下跌中/估值偏高不会重设锚点。"
+            )
+            _emit(db, out, today, rule["id"], h.code, "grid_rebase", msg)
+            state = strategy.load_grid_state(db, cfg, h, ref_date)
+
+        anchor = float(state["anchor"])
+        step = float(state.get("step") or strategy.grid_step(cfg, h, db))
+        levels = strategy.grid_levels(anchor, step, budget)
+        zone = strategy.zone_for(nav, anchor, step)
+        open_levels = {int(x) for x in (state.get("open_levels") or [])}
+        last_zone = int(state.get("last_zone") or 0)
+        cat = snap["by_category"].get(h.category, {})
+        target, dev = cat.get("target"), cat.get("deviation")
+        cat_over = target is not None and dev is not None and dev > rebalance_band(target)
+        score = valuation_score(eva)
+        valuation_block = role == "core_value" and score is not None and score >= 0.80
+
+        # 跌破新档位：该档加入待卖集合，并提示买入该档预算（猫超配/估值偏高时只记录不提示买入）
+        if zone > last_zone:
+            for k in range(last_zone + 1, zone + 1):
+                if k in open_levels:
+                    continue
+                open_levels.add(k)
+                if cat_over or valuation_block:
+                    continue
+                lv = levels[k - 1]
+                amt = float(lv["amount_yuan"])
+                pct_txt = f"（约总资产 {amt / total:.2%}）" if total > 0 else ""
+                msg = (
+                    f"「{h.name}」（{h.code}）净值 {nav:.4f} 跌破第{k}档 {lv['nav']:.4f}"
+                    f"（较锚点 P0={anchor:.4f} 回撤 {lv['drop_pct']:.1%}）；触发第{k}档买入 {amt:,.2f} 元{pct_txt}。"
+                    f"只买这一档，不一次打光；若后续继续跌破下一档，再按下一档预算执行。"
+                )
+                _emit(db, out, today, rule["id"], h.code, f"grid_buy_l{k}", msg)
+
+        # 反弹一格卖一格：达到上一格卖出线的未卖档位逐个提示卖出
+        for k in sorted(open_levels):
+            trigger = strategy.sell_trigger_nav(anchor, step, k)
+            if nav < trigger:
+                continue
+            lv = levels[k - 1]
+            amt = float(lv["amount_yuan"])
+            pct_txt = f"（约总资产 {amt / total:.2%}）" if total > 0 else ""
+            msg = (
+                f"「{h.name}」（{h.code}）净值 {nav:.4f} 已反弹至第{k}档卖出线 {trigger:.4f}；"
+                f"卖出第{k}档对应份额（约 {amt:,.2f} 元{pct_txt}）。反弹一格卖一格，不按成本价机械止盈。"
+            )
+            _emit(db, out, today, rule["id"], h.code, f"grid_sell_l{k}", msg)
+            open_levels.discard(k)
+
+        state["open_levels"] = sorted(open_levels)
+        state["last_zone"] = zone
+        db.set_state(strategy.GRID_STATE_RULE, h.code, state)
+
+
+# --------------------------------------------------------------------------- #
+# 3) 主动基金复核（不自动补仓，只在回撤/超上限时要求检查逻辑）
+# --------------------------------------------------------------------------- #
+def rule_active_review(db: Database, cfg: Config, rule: dict, today: str, snap: dict, out: list[dict]) -> None:
+    cooldown = int(rule.get("cooldown_days", 30))
+    drawdown_threshold = float(rule.get("review_drawdown", -0.25))
+    risk_budget = float(cfg.strategy.get("risk_budget") or 0.015)
+    total = float(snap.get("total_value") or 0.0)
+    if total <= 0:
+        return
+    for p in snap["positions"]:
+        h = p.holding
+        if strategy.holding_role(cfg, h) != "active":
+            continue
+        spec = strategy.fund_spec(cfg, h.code)
+        vol = strategy.annualized_vol(db, h.code)
+        max_w = spec.get("max_weight")
+        if max_w is None:
+            max_w = min(float(strategy.ROLE_META["active"]["max_weight"]), risk_budget / vol if vol else 0.04)
+        max_w = float(max_w)
+        rows = db.nav_history(h.code, limit=250)
+        clean = [float(r["unit"]) for r in rows if r["unit"] is not None and float(r["unit"]) > 0]
+        dd = clean[-1] / max(clean) - 1.0 if len(clean) >= 2 and max(clean) > 0 else None
+        over = float(p.weight or 0.0) > max_w + 1e-9
+        deep_dd = dd is not None and dd <= drawdown_threshold
+        if not over and not deep_dd:
+            continue
+        st = db.get_state(rule["id"], h.code) or {}
+        if _in_cooldown(st, today, cooldown):
+            continue
+        if over:
+            action = "active_trim"
+            excess = (float(p.weight) - max_w) * total
+            msg = (
+                f"「{h.name}」（{h.code}）当前占比 {p.weight:.1%}，超过风险上限 {max_w:.0%}"
+                f"（单只风险预算 {risk_budget:.1%}÷年化波动 {vol:.0%}）。主动基金不补仓：优先减仓约 {excess:,.2f} 元或至少冻结新增资金。" if vol else
+                f"「{h.name}」（{h.code}）当前占比 {p.weight:.1%}，超过上限 {max_w:.0%}；先减仓约 {(float(p.weight) - max_w) * total:,.2f} 元或冻结新增资金。"
+            )
+        else:
+            action = "active_review_drawdown"
+            msg = (
+                f"「{h.name}」（{h.code}）较近 250 日高点回撤 {dd:+.1%}。主动基金不按指数估值抄底：先复核基金经理、风格漂移与重仓逻辑；"
+                f"连续 2 季跑输同类或投资逻辑破坏则退出，否则维持原仓位、不追加网格。"
+            )
+        if _emit(db, out, today, rule["id"], h.code, action, msg):
+            st["last_fired"] = today
+            db.set_state(rule["id"], h.code, st)
+
+
+# --------------------------------------------------------------------------- #
+# 4) 止盈阶梯（状态机，卫星仓位）
 # --------------------------------------------------------------------------- #
 def rule_take_profit(db: Database, cfg: Config, rule: dict, today: str, snap: dict, out: list[dict]) -> None:
     cats = set(rule.get("categories") or [])
@@ -88,13 +242,12 @@ def rule_take_profit(db: Database, cfg: Config, rule: dict, today: str, snap: di
             st["tier"] = 0
             db.set_state(rule["id"], h.code, st)
             fired_tier = 0
-        # 当前满足的档数：盈利 >= 30% 记 1，>= 50% 记 2
         level = sum(1 for g in gains_asc if p.ret >= g)
         if level <= fired_tier:
             continue
         if _in_cooldown(st, today, cooldown):
             continue
-        tier = tiers[len(tiers) - 1 - fired_tier]  # 下一个待触发的档位（从低到高）
+        tier = tiers[len(tiers) - 1 - fired_tier]
         sell_ratio = float(tier.get("sell_ratio", 0.5))
         amount = (p.market_value or 0.0) * sell_ratio
         msg = (
@@ -110,10 +263,9 @@ def rule_take_profit(db: Database, cfg: Config, rule: dict, today: str, snap: di
 
 
 # --------------------------------------------------------------------------- #
-# 3) 大类再平衡
+# 5) 大类再平衡（5/25 带宽）
 # --------------------------------------------------------------------------- #
 def rule_rebalance(db: Database, cfg: Config, rule: dict, today: str, snap: dict, out: list[dict]) -> None:
-    band = float(rule.get("band", 0.05))
     min_amount = float(rule.get("min_amount", 200))
     cooldown = int(rule.get("cooldown_days", 30))
     priority: list[str] = list(rule.get("priority") or [])
@@ -124,12 +276,13 @@ def rule_rebalance(db: Database, cfg: Config, rule: dict, today: str, snap: dict
     for cat, c in snap["by_category"].items():
         if c.get("target") is None or c.get("deviation") is None:
             continue
+        band = rebalance_band(c["target"])
         if abs(c["deviation"]) < band:
             continue
-        diff = c["target"] * total - c["value"]  # >0 低配需要补，<0 超配需要减
+        diff = c["target"] * total - c["value"]
         if abs(diff) < min_amount:
             continue
-        items.append((priority.index(cat) if cat in priority else len(priority), cat, c | {"diff": diff}))
+        items.append((priority.index(cat) if cat in priority else len(priority), cat, c | {"diff": diff, "band": band}))
     items.sort(key=lambda x: x[0])
     for _, cat, c in items:
         st = db.get_state(rule["id"], f"cat:{cat}") or {}
@@ -137,16 +290,17 @@ def rule_rebalance(db: Database, cfg: Config, rule: dict, today: str, snap: dict
             continue
         diff = c["diff"]
         label = c["label"]
+        band = c["band"]
         if diff > 0:
             action = "rebalance_buy"
             msg = (
-                f"【{label}】当前 {c['value']:,.2f} 元，占比 {c['weight']:.1%}，低于目标 {c['target']:.0%}（偏离 {c['deviation']:+.1%}）。"
+                f"【{label}】当前 {c['value']:,.2f} 元，占比 {c['weight']:.1%}，低于目标 {c['target']:.0%}（偏离 {c['deviation']:+.1%}，带宽 ±{band:.1%}）。"
                 f"下次发工资/有新资金时，优先补约 {diff:,.0f} 元到「{label}」，而不是卖掉超配部分去追。"
             )
         else:
             action = "rebalance_sell"
             msg = (
-                f"【{label}】当前 {c['value']:,.2f} 元，占比 {c['weight']:.1%}，高于目标 {c['target']:.0%}（偏离 {c['deviation']:+.1%}）。"
+                f"【{label}】当前 {c['value']:,.2f} 元，占比 {c['weight']:.1%}，高于目标 {c['target']:.0%}（偏离 {c['deviation']:+.1%}，带宽 ±{band:.1%}）。"
                 f"超出约 {-diff:,.0f} 元：不建议继续加仓，止盈/新资金不要投向这里；若明显超配可分批减到目标。"
             )
         if _emit(db, out, today, rule["id"], f"cat:{cat}", action, msg):
@@ -155,64 +309,38 @@ def rule_rebalance(db: Database, cfg: Config, rule: dict, today: str, snap: dict
 
 
 # --------------------------------------------------------------------------- #
-# 4) 回撤加仓
-# --------------------------------------------------------------------------- #
-def rule_drawdown_buy(db: Database, cfg: Config, rule: dict, today: str, snap: dict, out: list[dict]) -> None:
-    cats = set(rule.get("categories") or [])
-    lookback = int(rule.get("lookback_days", 250))
-    threshold = float(rule.get("drawdown", -0.15))
-    max_pct = float(rule.get("max_index_percentile", 0.50))
-    require_index = bool(rule.get("require_index", False))
-    min_mv = float(rule.get("min_market_value", 100))
-    cooldown = int(rule.get("cooldown_days", 20))
-    evas = db.latest_eva_map()
-    for p in snap["positions"]:
-        h = p.holding
-        if h.category not in cats or p.est_value < min_mv:
-            continue
-        eva = evas.get(h.tracked_index) if h.tracked_index else None
-        pct = eva["pe_pct"] if eva else None
-        if require_index and pct is None:
-            continue
-        rows = db.nav_history(h.code, limit=lookback)
-        dd, high, latest = drawdown_from_high(rows, lookback)
-        if dd is None or dd > threshold:
-            continue
-        if pct is not None and pct > max_pct:
-            continue
-        st = db.get_state(rule["id"], h.code) or {}
-        if _in_cooldown(st, today, cooldown):
-            continue
-        idx_txt = f"，关联指数 {h.tracked_index} PE分位 {pct:.0%}" if pct is not None else "，暂无关联指数估值"
-        proxy_txt = "（代理指数）" if h.index_proxy else ""
-        msg = (
-            f"「{h.name}」（{h.code}）净值 {latest:.4f}，较近 {lookback} 个交易日高点 {high:.4f} 回撤 {dd:+.1%}"
-            f"（阈值 {threshold:.0%}）{idx_txt}{proxy_txt}。满足“回撤 + 估值不贵”条件："
-            f"可用计划内的增量资金分批加仓（单次不超过总资产 5%），不要一次打光。"
-        )
-        if _emit(db, out, today, rule["id"], h.code, "drawdown_buy", msg):
-            st["last_fired"] = today
-            st["last_drawdown"] = round(dd, 4)
-            db.set_state(rule["id"], h.code, st)
-
-
-# --------------------------------------------------------------------------- #
-# 5) 单只仓位上限
+# 6) 单只/同基金合并仓位上限
 # --------------------------------------------------------------------------- #
 def rule_position_cap(db: Database, cfg: Config, rule: dict, today: str, snap: dict, out: list[dict]) -> None:
     max_w = float(rule.get("max_weight", 0.08))
     exclude = set(rule.get("exclude_categories") or [])
     cooldown = int(rule.get("cooldown_days", 30))
+    total = float(snap.get("total_value") or 0.0)
+    if total <= 0:
+        return
+    groups: dict[str, dict] = {}
     for p in snap["positions"]:
         h = p.holding
-        if h.category in exclude or p.weight is None or p.weight <= max_w:
+        if h.category in exclude or p.weight is None:
             continue
+        key = strategy.family_key(h.name)
+        g = groups.setdefault(key, {"weight": 0.0, "value": 0.0, "label": key, "positions": []})
+        g["weight"] += float(p.weight)
+        g["value"] += float(p.est_value)
+        g["positions"].append(p)
+    for g in groups.values():
+        if g["weight"] <= max_w:
+            continue
+        lead = max(g["positions"], key=lambda x: float(x.est_value or 0))
+        h = lead.holding
         st = db.get_state(rule["id"], h.code) or {}
         if _in_cooldown(st, today, cooldown):
             continue
+        codes = "、".join(f"{x.holding.name}（{x.holding.code}）" for x in g["positions"])
+        excess = (g["weight"] - max_w) * total
         msg = (
-            f"「{h.name}」（{h.code}）市值 {p.est_value:,.2f} 元，占总资产 {p.weight:.1%}，超过单只上限 {max_w:.0%}。"
-            f"后续新资金不再加仓这只；若继续下跌也优先补其他低配类别，避免单一基金风险集中。"
+            f"{codes} 同基金合并市值 {g['value']:,.2f} 元，占总资产 {g['weight']:.1%}，超过单只/同基金合并上限 {max_w:.0%}。"
+            f"后续新资金不再加仓；若继续下跌也优先补其他低配类别，可分批减仓约 {excess:,.2f} 元，避免单一基金风险集中。"
         )
         if _emit(db, out, today, rule["id"], h.code, "position_cap", msg):
             st["last_fired"] = today
@@ -221,9 +349,10 @@ def rule_position_cap(db: Database, cfg: Config, rule: dict, today: str, snap: d
 
 RULE_FUNCS = {
     "valuation_dca": rule_valuation_dca,
+    "grid": rule_grid,
+    "active_review": rule_active_review,
     "take_profit": rule_take_profit,
     "rebalance": rule_rebalance,
-    "drawdown_buy": rule_drawdown_buy,
     "position_cap": rule_position_cap,
 }
 

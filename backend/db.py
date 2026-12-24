@@ -70,6 +70,35 @@ CREATE TABLE IF NOT EXISTS txn (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_txn_code_date ON txn(code, date);
+
+CREATE TABLE IF NOT EXISTS dca_plan (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL,
+    amount REAL NOT NULL,
+    frequency TEXT NOT NULL DEFAULT 'daily',
+    day_of_week INTEGER,
+    day_of_month INTEGER,
+    weekdays_only INTEGER NOT NULL DEFAULT 1,
+    start_date TEXT NOT NULL,
+    active_from TEXT NOT NULL,
+    end_date TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_dca_plan_code ON dca_plan(code);
+
+CREATE TABLE IF NOT EXISTS dca_exec (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    plan_id INTEGER NOT NULL,
+    date TEXT NOT NULL,
+    txn_id INTEGER NOT NULL,
+    amount REAL NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (plan_id, date)
+);
+CREATE INDEX IF NOT EXISTS idx_dca_exec_plan ON dca_exec(plan_id, date);
 """
 
 
@@ -127,6 +156,22 @@ class Database:
             "ON n.code=m.code AND n.date=m.md"
         ).fetchall()
         return {r["code"]: r for r in rows}
+
+    # ---------- 净值 / 交易日 ----------
+    def nav_on_or_before(self, code: str, date: str) -> sqlite3.Row | None:
+        return self.conn.execute(
+            "SELECT * FROM nav WHERE code=? AND unit IS NOT NULL AND date<=? ORDER BY date DESC LIMIT 1",
+            (code, date),
+        ).fetchone()
+
+    def nav_dates_between(self, start: str, end: str) -> set[str]:
+        rows = self.conn.execute(
+            "SELECT DISTINCT date FROM nav WHERE date>=? AND date<=? ORDER BY date", (start, end)
+        ).fetchall()
+        return {str(r["date"]) for r in rows}
+
+    def has_any_nav(self) -> bool:
+        return self.conn.execute("SELECT 1 FROM nav LIMIT 1").fetchone() is not None
 
     # ---------- 估值 ----------
     def upsert_index_eva(self, rows: list[dict]) -> int:
@@ -226,6 +271,87 @@ class Database:
         """仅用于插入后自检失败时回滚新流水。"""
         self.conn.execute("DELETE FROM txn WHERE id=?", (txn_id,))
         self.conn.commit()
+
+    # ---------- 定投计划 / 执行 ----------
+    def insert_dca_plan(
+        self,
+        code: str,
+        amount: float,
+        frequency: str,
+        day_of_week: int | None,
+        day_of_month: int | None,
+        weekdays_only: bool,
+        start_date: str,
+        active_from: str,
+        end_date: str | None,
+        note: str,
+    ) -> int:
+        ts = now_str()
+        cur = self.conn.execute(
+            "INSERT INTO dca_plan(code,amount,frequency,day_of_week,day_of_month,weekdays_only,"
+            "start_date,active_from,end_date,enabled,note,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?)",
+            (code, amount, frequency, day_of_week, day_of_month, 1 if weekdays_only else 0,
+             start_date, active_from, end_date, note, ts, ts),
+        )
+        self.conn.commit()
+        return int(cur.lastrowid)
+
+    def dca_plans(self, enabled_only: bool = False) -> list[sqlite3.Row]:
+        sql = "SELECT * FROM dca_plan"
+        if enabled_only:
+            sql += " WHERE enabled=1"
+        sql += " ORDER BY id ASC"
+        return list(self.conn.execute(sql).fetchall())
+
+    def get_dca_plan(self, plan_id: int) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM dca_plan WHERE id=?", (plan_id,)).fetchone()
+
+    def update_dca_plan(self, plan_id: int, fields: dict) -> bool:
+        allowed = {
+            "amount", "frequency", "day_of_week", "day_of_month", "weekdays_only",
+            "start_date", "active_from", "end_date", "enabled", "note",
+        }
+        cols = [k for k in fields if k in allowed]
+        if not cols:
+            return False
+        vals = []
+        for k in cols:
+            v = fields[k]
+            if k in ("weekdays_only", "enabled"):
+                v = 1 if v else 0
+            vals.append(v)
+        vals.extend([now_str(), plan_id])
+        cur = self.conn.execute(
+            f"UPDATE dca_plan SET {', '.join(f'{k}=?' for k in cols)}, updated_at=? WHERE id=?",
+            vals,
+        )
+        self.conn.commit()
+        return cur.rowcount > 0
+
+    def dca_execs(self, plan_id: int | None = None) -> list[sqlite3.Row]:
+        sql = (
+            "SELECT e.*, t.voided AS txn_voided FROM dca_exec e "
+            "LEFT JOIN txn t ON t.id=e.txn_id"
+        )
+        params: list = []
+        if plan_id is not None:
+            sql += " WHERE e.plan_id=?"
+            params.append(plan_id)
+        sql += " ORDER BY e.date ASC, e.id ASC"
+        return list(self.conn.execute(sql, params).fetchall())
+
+    def dca_exec_dates(self, plan_id: int) -> set[str]:
+        rows = self.conn.execute("SELECT date FROM dca_exec WHERE plan_id=?", (plan_id,)).fetchall()
+        return {str(r["date"]) for r in rows}
+
+    def insert_dca_exec(self, plan_id: int, date: str, txn_id: int, amount: float) -> bool:
+        cur = self.conn.execute(
+            "INSERT OR IGNORE INTO dca_exec(plan_id,date,txn_id,amount,created_at) VALUES(?,?,?,?,?)",
+            (plan_id, date, txn_id, amount, now_str()),
+        )
+        self.conn.commit()
+        return cur.rowcount > 0
 
     # ---------- 运行日志 ----------
     def log_run(self, task: str, run_date: str, status: str, detail: str = "") -> None:

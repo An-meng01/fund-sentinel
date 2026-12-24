@@ -1,0 +1,28 @@
+# 基金哨兵 · 逐只策略配置模板
+# 复制为 config/strategy.yaml 后按自己持仓修改；真实文件已被 .gitignore 忽略。
+version: 1
+anchor_date: "2026-12-23"       # 初始网格锚点参考日（取该日或之前最近净值）
+review_days: 180                # 锚点自动复核周期（自然日）
+risk_budget: 0.015              # 主动基金单只风险预算：年化波动 × 仓位 ≤ 1.5%
+limited_dca_codes: []           # 限购基金代码：只定投、不设网格（如纳指/标普 QDII）
+
+# role 可选：
+#   core_value   核心宽基：估值定投 + 可选慢网格
+#   grid         卫星/海外指数：慢网格
+#   gold         黄金：战略配置 + 慢网格（不看 PE）
+#   dca_limited  限额定投：只做每日定投，不做网格
+#   bond         债券压舱石：持有 + 再平衡
+#   active       主动基金：季度复核，不网格、不抄底
+#   watch        迷你仓观察：限期补足或清理
+#
+# grid_budget: 网格总预算（元）。不写或 0 = 网格暂停/不启用。
+# grid_step:   步长（小数）。不写则按 0.5×近250日年化波动率，并限制在 8%~15%。
+# max_weight:  可选覆盖单只/同基金合并上限（小数）；不写则用角色默认与风险预算计算。
+funds:
+  "000001": { role: core_value, grid_budget: 1000 }
+  "000002": { role: grid, grid_budget: 500, grid_step: 0.10 }
+  "000003": { role: gold, grid_budget: 1000, grid_step: 0.12 }
+  "000004": { role: dca_limited }
+  "000005": { role: bond }
+  "000006": { role: active }
+  "000007": { role: watch }

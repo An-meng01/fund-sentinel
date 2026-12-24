@@ -11,7 +11,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import ledger
+from . import dca, ledger, strategy
 from .calc import portfolio_snapshot
 from .config import Config, load_config
 from .dashboard import write_dashboard_static
@@ -21,7 +21,7 @@ from .notify import push as do_push
 from .report import write_report
 from .rules import run_rules
 
-TASKS = ("update", "check", "report", "daily")
+TASKS = ("update", "check", "report", "dca", "daily")
 
 _TASK_LOCK = threading.Lock()
 
@@ -76,12 +76,22 @@ def run_report(db: Database, cfg: Config, date: str | None = None) -> Path:
     return write_report(db, cfg, date=date)
 
 
+def run_dca(db: Database, cfg: Config, today: str | None = None) -> dict:
+    """执行到期定投计划：写入在途买入流水；返回 {"date", "created", "amount", "message"}。"""
+    result = dca.apply_due_plans(db, cfg, today=today)
+    today = result["date"]
+    db.log_run("dca", datetime.now().strftime("%Y-%m-%d"), "ok", f"date={today} created={len(result['created'])} amount={result['amount']:.2f}")
+    return result
+
+
 def run_daily(db: Database, cfg: Config) -> dict:
-    """完整每日流水线：update → check → report → 静态看板 → push。"""
+    """完整每日流水线：update → dca → check → report → 静态看板 → push。"""
     log = logging.getLogger("daily")
     log.info("===== daily 开始 =====")
     u = run_update(db, cfg)
     log.info("update 完成：净值成功 %d 只，失败 %d 只，估值 %d 个指数", len(u["ok_funds"]), len(u["fail_funds"]), u["eva_count"])
+    dc = run_dca(db, cfg)
+    log.info("dca 完成（%s）：写入 %d 笔，共 %.2f 元", dc["date"], len(dc["created"]), dc["amount"])
     c = run_check(db, cfg)
     log.info("check 完成（%s）：触发 %d 条新信号 / 扫描 %d 条", c["date"], len(c["new"]), len(c["created"]))
     for s in c["new"]:
@@ -101,11 +111,12 @@ def run_daily(db: Database, cfg: Config) -> dict:
         "daily",
         datetime.now().strftime("%Y-%m-%d"),
         status,
-        f"signals={len(c['new'])} report={path.name} push={pstatus}",
+        f"dca={len(dc['created'])} dca_amount={dc['amount']:.2f} signals={len(c['new'])} report={path.name} push={pstatus}",
     )
     log.info("===== daily 结束 =====")
     return {
         "update": u,
+        "dca": dc,
         "check": c,
         "report": path,
         "dashboard": dpath,
@@ -172,6 +183,78 @@ def void_transaction(txn_id: int, root: Path | str | None = None) -> dict:
             return {"ok": True, "message": msg, "voided": v, "holding": result["holding"], "refresh": refresh}
 
 
+def _refresh_after_plan(db: Database, cfg: Config) -> dict:
+    """定投计划/锚点变化后刷新报告与静态看板（不联网）。"""
+    path = run_report(db, cfg)
+    dpath = write_dashboard_static(db, cfg)
+    return {"report": path.name, "dashboard": dpath.name}
+
+
+def apply_dca_plan(payload: dict, root: Path | str | None = None) -> dict:
+    with _TASK_LOCK:
+        cfg = load_config(root=root)
+        with Database(cfg.db_path) as db:
+            result = dca.create_plan(db, cfg, payload)
+            refresh = _refresh_after_plan(db, cfg)
+            p = result["plan"]
+            return {
+                "ok": True,
+                "message": f"已登记定投计划 #{p['id']}：{p['name']}（{p['code']}）{p['amount']:,.2f} 元 · {p['schedule_label']}，首次自动执行 {p['active_from']}（登记当天不补写）",
+                "plan": p,
+                "refresh": refresh,
+            }
+
+
+def update_dca_plan(plan_id: int, payload: dict, root: Path | str | None = None) -> dict:
+    with _TASK_LOCK:
+        cfg = load_config(root=root)
+        with Database(cfg.db_path) as db:
+            result = dca.update_plan(db, cfg, plan_id, payload)
+            refresh = _refresh_after_plan(db, cfg)
+            p = result["plan"]
+            state_txt = "启用" if p["enabled"] else "暂停"
+            return {
+                "ok": True,
+                "message": f"定投计划 #{p['id']} 已更新（{state_txt}）：{p['name']}（{p['code']}）{p['amount']:,.2f} 元 · {p['schedule_label']}",
+                "plan": p,
+                "refresh": refresh,
+            }
+
+
+def disable_dca_plan(plan_id: int, root: Path | str | None = None) -> dict:
+    with _TASK_LOCK:
+        cfg = load_config(root=root)
+        with Database(cfg.db_path) as db:
+            result = dca.disable_plan(db, cfg, plan_id)
+            refresh = _refresh_after_plan(db, cfg)
+            p = result["plan"]
+            return {
+                "ok": True,
+                "message": f"已停用定投计划 #{p['id']}：{p['name']}（{p['code']}）；历史流水保留，之后不再自动扣款",
+                "plan": p,
+                "refresh": refresh,
+            }
+
+
+def reset_grid_anchor(code: str, root: Path | str | None = None) -> dict:
+    with _TASK_LOCK:
+        cfg = load_config(root=root)
+        h = cfg.holding_map().get(str(code))
+        if h is None:
+            raise strategy.StrategyError(f"未找到持仓基金：{code}")
+        with Database(cfg.db_path) as db:
+            r = strategy.reset_grid_anchor(db, cfg, h)
+            c = run_check(db, cfg)
+            path = run_report(db, cfg)
+            dpath = write_dashboard_static(db, cfg)
+            return {
+                "ok": True,
+                "message": f"「{h.name}」（{h.code}）网格锚点已由 {r['old_anchor']:.4f} 重设为 {r['new_anchor']:.4f}（{r['date']}），步长 {r['step']:.1%}；历史记录已保留",
+                "anchor": r,
+                "refresh": {"new_signals": len(c["new"]), "signal_date": c["date"], "report": path.name, "dashboard": dpath.name},
+            }
+
+
 def run_task(task: str, root: Path | str | None = None) -> dict:
     """供 Web API 调用的任务入口：加锁后执行与 CLI 相同的任务函数。"""
     if task not in TASKS:
@@ -196,10 +279,16 @@ def run_task(task: str, root: Path | str | None = None) -> dict:
                 path = run_report(db, cfg)
                 write_dashboard_static(db, cfg)
                 return {"ok": True, "message": f"报告与看板快照已生成：{path.name}"}
+            if task == "dca":
+                dc = run_dca(db, cfg)
+                run_check(db, cfg)
+                run_report(db, cfg)
+                write_dashboard_static(db, cfg)
+                return {"ok": True, "message": dc["message"]}
             r = run_daily(db, cfg)
-            u, c, path = r["update"], r["check"], r["report"]
+            u, dc, c, path = r["update"], r["dca"], r["check"], r["report"]
             msg = (
                 f"更新完成：净值 {len(u['ok_funds'])}/{len(u['ok_funds']) + len(u['fail_funds'])} 只，"
-                f"估值 {u['eva_count']} 个，新信号 {len(c['new'])} 条，{path.name}"
+                f"定投 {dc['message']}，估值 {u['eva_count']} 个，新信号 {len(c['new'])} 条，{path.name}"
             )
             return {"ok": True, "message": msg}

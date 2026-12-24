@@ -5,8 +5,9 @@
   report   生成 reports/daily-YYYY-MM-DD.md（默认用最新净值日期，--date 可指定并重新生成）
   check    跑规则引擎，把触发结果写入 signal 表
   radar    打印全市场指数 PE 分位从低到高的低位雷达（--low 只看低估，--top N）
+  dca      执行到期定投计划（写入在途买入流水；daily 会自动先执行）
   push     推送到飞书（需在 config/settings.yaml 中启用并填 webhook）
-  daily    update → check → report → push（每日定时任务用这个）
+  daily    update → dca → check → report → push（每日定时任务用这个）
   serve    启动本地 Web 看板（默认 http://127.0.0.1:8765/ 并自动打开浏览器）
   dashboard 生成离线静态看板 reports/dashboard.html（双击可看）
   status   查看数据库与配置概况
@@ -27,7 +28,7 @@ from .config import load_config
 from .db import Database
 from .notify import push as do_push
 from .radar import build_radar, radar_table
-from .tasks import run_check, run_daily, run_report, run_update
+from .tasks import run_check, run_daily, run_dca, run_report, run_update
 
 
 def _setup_logging(cfg) -> None:
@@ -60,6 +61,7 @@ def cmd_status(db: Database, cfg) -> str:
         f"持仓基金：{len(cfg.holdings)} 只；已入库净值 {fund_count} 只 / {nav_count} 条；最新净值日期 {snap['date'] or '—'}",
         f"指数估值快照：{len(evas)} 个指数；最新日期 {snap['eva_date'] or '—'}",
         f"累计信号：{sig_count} 条；最近信号日期 {', '.join(db.signal_dates()[:3]) or '—'}",
+        f"定投计划：{len(db.dca_plans(enabled_only=True))} 个启用中 / 共 {len(db.dca_plans())} 个",
         f"总市值（按最新净值）：{snap['total_value']:,.2f} 元；成本 {snap['total_cost']:,.2f} 元；浮盈亏 {snap['total_pnl']:+,.2f} 元",
         f"推送：enabled={cfg.settings['notify'].get('enabled')} webhook={'已填' if cfg.settings['notify'].get('webhook') else '未填'}",
     ]
@@ -79,6 +81,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("radar", help="打印低位指数雷达")
     sp.add_argument("--top", type=int, default=None, help="显示条数")
     sp.add_argument("--low", action="store_true", help="只显示低于低估阈值的指数（最多 20 条）")
+    pe = sub.add_parser("dca", help="执行到期定投计划（写入在途）")
+    pe.add_argument("--date", default=None, help="覆盖执行日期 YYYY-MM-DD（默认今天）")
     pe = sub.add_parser("push", help="推送到飞书")
     pe.add_argument("--date", default=None)
     sp = sub.add_parser("serve", help="启动本地 Web 看板（自动打开浏览器）")
@@ -86,7 +90,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--port", type=int, default=8765, help="端口（默认 8765）")
     sp.add_argument("--no-open", action="store_true", help="启动后不自动打开浏览器")
     sub.add_parser("dashboard", help="只生成离线静态看板 reports/dashboard.html")
-    sub.add_parser("daily", help="update → check → report → push")
+    sub.add_parser("daily", help="update → dca → check → report → push")
     sub.add_parser("status", help="查看数据库与配置概况")
     return p
 
@@ -115,6 +119,12 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if cmd == "radar":
             print(cmd_radar(db, cfg, top=args.top, low=args.low))
+            return 0
+        if cmd == "dca":
+            r = run_dca(db, cfg, today=args.date)
+            print(r["message"])
+            for x in r["created"]:
+                print(f"  · {x['date']} {x['name']}（{x['code']}）{x['amount']:,.2f} 元 → 在途流水 #{x['txn_id']}")
             return 0
         if cmd == "push":
             status, detail = do_push(db, cfg, date=args.date)

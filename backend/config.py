@@ -24,6 +24,7 @@ DEFAULTS: dict[str, Any] = {
     "paths": {
         "funds": "config/funds.yaml",
         "rules": "config/rules.yaml",
+        "strategy": "config/strategy.yaml",
         "database": "data/fundmon.db",
         "reports": "reports",
     },
@@ -65,6 +66,7 @@ class Config:
     funds: dict
     rules: list[dict] = field(default_factory=list)
     holdings: list[Holding] = field(default_factory=list)
+    strategy: dict = field(default_factory=dict)
 
     # ---- 路径 ----
     def path(self, key: str) -> Path:
@@ -138,6 +140,7 @@ def load_config(root: Path | str | None = None, settings_path: str | Path | None
 
     funds = _read_yaml(resolve(settings["paths"]["funds"]))
     rules_doc = _read_yaml(resolve(settings["paths"]["rules"]))
+    strategy = _read_yaml(resolve(settings["paths"].get("strategy", "config/strategy.yaml")))
     holdings = [Holding(**h) for h in (funds.get("holdings") or [])]
     rules = [r for r in (rules_doc.get("rules") or []) if r.get("enabled", True)]
-    return Config(root=root, settings=settings, funds=funds, rules=rules, holdings=holdings)
+    return Config(root=root, settings=settings, funds=funds, rules=rules, holdings=holdings, strategy=strategy)

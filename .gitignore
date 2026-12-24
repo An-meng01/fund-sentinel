@@ -11,3 +11,5 @@ venv/
 .DS_Store
 # 个人持仓配置（只提交 funds.example.yaml 模板）
 config/funds.yaml
+# 个人策略预算（只提交 strategy.example.yaml 模板）
+config/strategy.yaml

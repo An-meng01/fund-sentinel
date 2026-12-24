@@ -149,8 +149,8 @@ def _number(value: Any, label: str, required: bool = False) -> float | None:
     return num
 
 
-def _parse_date(value: Any) -> str:
-    today = datetime.now().strftime("%Y-%m-%d")
+def _parse_date(value: Any, today: str | None = None) -> str:
+    today = today or datetime.now().strftime("%Y-%m-%d")
     if value is None or (isinstance(value, str) and value.strip() == ""):
         return today
     if not isinstance(value, str) or not _DATE_RE.match(value.strip()):
@@ -167,8 +167,12 @@ def _parse_date(value: Any) -> str:
     return text
 
 
-def add_transaction(db: Database, cfg: Config, payload: dict) -> dict:
-    """校验并写入一笔操作流水，返回新增流水的展示数据与操作后的持仓状态。"""
+def add_transaction(db: Database, cfg: Config, payload: dict, today: str | None = None) -> dict:
+    """校验并写入一笔操作流水，返回新增流水的展示数据与操作后的持仓状态。
+
+    today 仅用于内部补跑（如定投任务按指定执行日）校验“不晚于执行日”；
+    普通手工录入不传，默认系统当天。
+    """
     if not isinstance(payload, dict):
         raise LedgerError("请求体必须是 JSON 对象")
     hmap = cfg.holding_map()
@@ -178,7 +182,7 @@ def add_transaction(db: Database, cfg: Config, payload: dict) -> dict:
     kind = str(payload.get("kind") or "").strip()
     if kind not in KINDS:
         raise LedgerError(f"未知操作类型：{kind or '（空）'}")
-    date = _parse_date(payload.get("date"))
+    date = _parse_date(payload.get("date"), today)
 
     amount = _number(payload.get("amount"), "金额") or 0.0
     shares = _number(payload.get("shares"), "份额") or 0.0

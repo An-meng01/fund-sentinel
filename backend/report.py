@@ -4,7 +4,9 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-from .calc import portfolio_snapshot, valuation_tier
+from . import dca as dca_service
+from . import strategy as strategy_service
+from .calc import portfolio_snapshot, rebalance_band, valuation_score, valuation_tier
 from .config import Config
 from .ledger import list_transactions
 from .presenters import action_label, rule_name, signal_object
@@ -87,8 +89,29 @@ def build_report(db, cfg: Config, date: str | None = None) -> tuple[str, str]:
             w(f"| {t['date']} | {t['name']}（{t['code']}） | {op} | {amt} | {sh} | {realized} | {note or '—'} |")
     w("")
 
-    # 三、今日信号
-    w("## 三、今日信号")
+    # 三、定投计划
+    w("## 三、定投计划")
+    w("")
+    plans = dca_service.list_plans(db, cfg)
+    if not plans:
+        w("_暂无定投计划。在实时看板「定投计划」中登记后，每日任务会自动把到期计划写入在途（份额待确认）。_")
+    else:
+        w("| 编号 | 基金 | 单次金额（元） | 频率 | 开始 / 结束 | 状态 | 已执行 | 累计（元） | 最近执行 |")
+        w("|---|---|---:|---|---|---|---:|---:|---|")
+        for p in plans:
+            state = "启用" if p["enabled"] else "暂停"
+            rng = f"{p['start_date']} / {p['end_date'] or '长期'}"
+            w(
+                f"| #{p['id']} | {p['name']}（{p['code']}） | {p['amount']:,.2f} | {p['schedule_label']} | {rng} | {state} | "
+                f"{p['exec_count']} 次 | {p['invested_amount']:,.2f} | {p['last_exec_date'] or '—'} |"
+            )
+        active_daily = sum(p["amount"] for p in plans if p["enabled"] and p["frequency"] == "daily")
+        w("")
+        w(f"启用中的每日定投合计：**{active_daily:,.2f} 元/交易日**；自动执行先记为在途，确认份额后用「在途确认」录入。")
+    w("")
+
+    # 四、今日信号
+    w("## 四、今日信号")
     w("")
     signals = db.signals(date=report_date, limit=top_n)
     if not signals:
@@ -104,31 +127,29 @@ def build_report(db, cfg: Config, date: str | None = None) -> tuple[str, str]:
             w(f"| {rname} | {obj} | {act} | {msg} |")
     w("")
 
-    # 四、资产配置
-    w("## 四、资产配置 vs 目标")
+    # 五、资产配置
+    w("## 五、资产配置 vs 目标（5/25 带宽）")
     w("")
-    w("| 大类 | 市值（元） | 当前占比 | 目标占比 | 偏离 | 状态 |")
-    w("|---|---:|---:|---:|---:|---|")
+    w("| 大类 | 市值（元） | 当前占比 | 目标占比 | 偏离 | 带宽 | 状态 |")
+    w("|---|---:|---:|---:|---:|---:|---|")
     for cat, c in sorted(snap["by_category"].items(), key=lambda kv: -kv[1]["value"]):
         if c["target"] is None:
-            status, target = "未设目标", "—"
+            status, target, band_txt = "未设目标", "—", "—"
             dev = "—"
         else:
             dev_v = c["deviation"]
             dev = f"{dev_v:+.1%}"
             target = f"{c['target']:.0%}"
-            band = 0.05
-            rule = cfg.rule("rebalance")
-            if rule:
-                band = float(rule.get("band", 0.05))
+            band = rebalance_band(c["target"])
+            band_txt = f"±{band:.1%}"
             status = "超配" if dev_v > band else ("低配" if dev_v < -band else "均衡")
-        w(f"| {c['label']} | {_fmt_money(c['value'])} | {c['weight']:.1%} | {target} | {dev} | {status} |")
+        w(f"| {c['label']} | {_fmt_money(c['value'])} | {c['weight']:.1%} | {target} | {dev} | {band_txt} | {status} |")
     w("")
     w(f"**合计**：{snap['total_value']:,.2f} 元（目标比例合计 {sum(cfg.category_targets().values()):.0%}）")
     w("")
 
-    # 五、定投倍数
-    w("## 五、估值定投倍数")
+    # 六、定投倍数
+    w("## 六、估值定投倍数（PE/PB 综合分）")
     w("")
     dca_rule = cfg.rule("valuation_dca")
     evas = db.latest_eva_map()
@@ -136,28 +157,49 @@ def build_report(db, cfg: Config, date: str | None = None) -> tuple[str, str]:
     if not dca_rule or not dca_rule.get("bindings"):
         w("_未配置估值定投绑定。_")
     else:
-        w("| 指数 | PE分位 | 蛋卷状态 | 定投倍数 | 档位 | 主定投基金 |")
-        w("|---|---:|---|---:|---|---|")
+        w("| 指数 | PE分位 | PB分位 | 综合分 | 蛋卷状态 | 定投倍数 | 档位 | 主定投基金 |")
+        w("|---|---:|---:|---:|---|---:|---|---|")
         for b in dca_rule["bindings"]:
             idx = b["index"]
             fund = str(b["fund"])
             eva = evas.get(idx)
             h = hmap.get(fund)
             fname = f"{h.name}（{fund}）" if h else fund
-            if not eva or eva["pe_pct"] is None:
-                w(f"| {idx} | — | — | — | 暂无估值 | {fname} |")
+            score = valuation_score(eva)
+            if not eva or score is None:
+                w(f"| {idx} | — | — | — | — | — | 暂无估值 | {fname} |")
                 continue
-            tier = valuation_tier(cfg.rules, eva["pe_pct"])
+            tier = valuation_tier(cfg.rules, score)
             mult = float(tier.get("mult", 1.0)) if tier else 1.0
             label = tier.get("label", "—") if tier else "—"
             proxy = "（代理）" if h and h.index_proxy else ""
-            w(f"| {eva['name']}（{idx}）{proxy} | {eva['pe_pct']:.1%} | {EVA_LABELS.get(eva['eva_type'], eva['eva_type'] or '—')} | {mult:g}x | {label} | {fname} |")
+            pe_txt = f"{eva['pe_pct']:.1%}" if eva["pe_pct"] is not None else "—"
+            pb_txt = f"{eva['pb_pct']:.1%}" if eva["pb_pct"] is not None else "—"
+            w(f"| {eva['name']}（{idx}）{proxy} | {pe_txt} | {pb_txt} | {score:.1%} | {EVA_LABELS.get(eva['eva_type'], eva['eva_type'] or '—')} | {mult:g}x | {label} | {fname} |")
         w("")
-        w("> 倍数是相对你**每月基准定投额**的倍数，不是仓位建议；1.0x 表示按原计划投。")
+        w("> 综合分 = 0.5×PE分位 + 0.5×PB分位（缺一项时取另一项）；倍数是相对每月基准定投额的倍数，只对核心宽基生效。")
     w("")
 
-    # 六、持仓明细
-    w("## 六、持仓明细（按市值降序）")
+    # 七、逐只策略建议
+    w("## 七、逐只策略建议")
+    w("")
+    strategies = strategy_service.build_strategies(db, cfg, snap, today=snap["date"])
+    w("| 基金 | 角色 / 策略 | 当前动作 | 建议金额（元 / 占总资产） | 依据与关键规则 |")
+    w("|---|---|---|---:|---|")
+    for s in strategies:
+        amt = f"{s['amount_yuan']:,.2f}" if s["amount_yuan"] > 0 else "—"
+        if s["amount_pct"] is not None:
+            amt += f" / {s['amount_pct']:.2%}"
+        reason = (s["reason"] or "").replace("|", "｜")
+        detail = (s["detail"] or "").replace("|", "｜")
+        basis = reason + (f" {detail}" if detail else "")
+        w(f"| {s['name']}（{s['code']}） | {s['role_label']} · {s['strategy_name']} | {s['action']} | {amt} | {basis} |")
+    w("")
+    w("> 网格：P0 为策略参考日净值，步长 s 取 0.5×近250日年化波动率并限制在 8%~15%；买点 P0(1-s)/P0(1-2s)/P0(1-3s)，预算按 20%/30%/50% 分三档；反弹一格卖一格。锚点仅在满 180 天、净值回到锚点上方且估值<70%分位时上移，下跌中不重设。纳指/标普限额基金只定投、不设网格。")
+    w("")
+
+    # 八、持仓明细
+    w("## 八、持仓明细（按市值降序）")
     w("")
     w("| 代码 | 基金 | 大类 | 平台 | 份额 | 最新净值 | 净值日期 | 日涨跌 | 市值（元） | 成本（元） | 盈亏（元） | 收益率 | 占比 |")
     w("|---|---|---|---|---:|---:|---|---:|---:|---:|---:|---:|---:|")
@@ -171,21 +213,22 @@ def build_report(db, cfg: Config, date: str | None = None) -> tuple[str, str]:
         )
     w("")
 
-    # 七、指数估值低位
-    w("## 七、指数估值低位雷达")
+    # 九、指数估值低位
+    w("## 九、指数估值低位雷达")
     w("")
     w(f"全部指数（{len(evas)} 个）中 PE 分位 < {low_pct:.0%} 的，按分位从低到高：")
     w("")
     low = build_radar(db, cfg, top_n=15, max_percentile=low_pct)
     w(radar_table(low))
     w("")
-    w("## 八、规则与口径说明")
+    w("## 十、规则与口径说明")
     w("")
     w("1. 估值分位来自蛋卷基金公开估值表（PE/PB 历史百分位，0~1），仅代表指数层面，不代表单只基金；标 ★ 表示与你持仓相关，代理指数只作近似参考。")
     w("2. 盈亏 = 最新市值 − 持仓成本。持仓成本按移动加权平均法核算：买入（含在途）增加成本，卖出按份额比例减少对应成本，现金分红冲减成本，红利再投增加份额、成本不变；卖出已实现盈亏在操作记录中单列，未计赎回费与个税（金额均按实际收付口径填写）。")
-    w("3. 所有信号只是按你预设规则的机械提示；QDII 净值通常 T+1 公布，日期以最后一期净值为准。")
+    w("3. 定投计划自动写入的是在途买入（金额已扣、份额待确认），不会猜份额；确认后用「在途确认」入账。交易日以库内已有净值的日期为准，非交易日不执行；重复运行不会重复写入。")
+    w("4. 所有信号只是按你预设规则的机械提示；QDII 净值通常 T+1 公布，日期以最后一期净值为准。")
     if rcfg.get("disclaimer"):
-        w(f"4. {rcfg['disclaimer']}")
+        w(f"5. {rcfg['disclaimer']}")
     w("")
     return report_date, "\n".join(lines)
 

@@ -6,7 +6,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .calc import portfolio_snapshot, valuation_tier
+from . import dca as dca_service
+from . import strategy as strategy_service
+from .calc import portfolio_snapshot, rebalance_band, valuation_score, valuation_tier
 from .config import Config
 from .db import Database
 from .ledger import list_transactions
@@ -25,18 +27,15 @@ def build_dashboard_data(db: Database, cfg: Config, include_nav: bool = False) -
     report_date = snap["date"] or datetime.now().strftime("%Y-%m-%d")
     evas = db.latest_eva_map()
     hmap = cfg.holding_map()
-    band = 0.05
-    rb = cfg.rule("rebalance")
-    if rb:
-        band = float(rb.get("band", 0.05))
     low_pct = float(cfg.settings.get("valuation", {}).get("low_percentile", 0.30))
 
     categories = []
     for cat, c in sorted(snap["by_category"].items(), key=lambda kv: -kv[1]["value"]):
         if c["target"] is None:
-            status, dev = "未设目标", None
+            status, dev, band = "未设目标", None, None
         else:
             dev = c["deviation"]
+            band = rebalance_band(c["target"])
             status = "超配" if dev > band else ("低配" if dev < -band else "均衡")
         categories.append(
             {
@@ -46,6 +45,7 @@ def build_dashboard_data(db: Database, cfg: Config, include_nav: bool = False) -
                 "weight": c["weight"],
                 "target": c["target"],
                 "deviation": dev,
+                "band": band,
                 "status": status,
                 "pnl": round(c["pnl"], 2),
             }
@@ -110,11 +110,19 @@ def build_dashboard_data(db: Database, cfg: Config, include_nav: bool = False) -
                 "mult": None,
                 "label": "暂无估值",
             }
-            if eva and eva["pe_pct"] is not None:
-                tier = valuation_tier(cfg.rules, eva["pe_pct"])
+            if eva and valuation_score(eva) is not None:
+                score = valuation_score(eva)
+                tier = valuation_tier(cfg.rules, score)
+                row["pe_pct"] = eva["pe_pct"]
+                row["pb_pct"] = eva["pb_pct"]
+                row["score"] = score
                 row["mult"] = float(tier.get("mult", 1.0)) if tier else 1.0
                 row["label"] = tier.get("label", "—") if tier else "—"
             dca.append(row)
+
+    strategies = strategy_service.build_strategies(db, cfg, snap, today=snap["date"])
+    strategy_summary = strategy_service.strategy_summary(strategies)
+    dca_plans = dca_service.list_plans(db, cfg)
 
     radar = build_radar(db, cfg, top_n=500)
     radar_out = [
@@ -156,11 +164,14 @@ def build_dashboard_data(db: Database, cfg: Config, include_nav: bool = False) -
         "signals": signals,
         "transactions": list_transactions(db, cfg, limit=30),
         "dca": dca,
+        "dca_plans": dca_plans,
+        "strategies": strategies,
+        "strategy_summary": strategy_summary,
         "radar": radar_out,
         "thresholds": {
             "low": low_pct,
             "high": float(cfg.settings.get("valuation", {}).get("high_percentile", 0.70)),
-            "band": band,
+            "band": 0.05,
         },
         "disclaimer": cfg.settings.get("report", {}).get("disclaimer", ""),
     }

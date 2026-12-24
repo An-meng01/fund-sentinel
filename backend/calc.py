@@ -29,6 +29,30 @@ class Position:
         return self.market_value if self.market_value is not None else self.cost
 
 
+def valuation_score(eva) -> float | None:
+    """指数估值综合分：PE/PB 历史分位的等权平均（缺一项时用另一项）。
+
+    同时支持 sqlite3.Row 与 dict；pe_pct / pb_pct 均为 0~1 小数。
+    """
+    if eva is None:
+        return None
+    keys = set(eva.keys()) if hasattr(eva, "keys") else set(eva)
+    vals = []
+    for key in ("pe_pct", "pb_pct"):
+        if key in keys:
+            v = eva[key]
+            if v is not None:
+                vals.append(float(v))
+    return sum(vals) / len(vals) if vals else None
+
+
+def rebalance_band(target: float | None) -> float:
+    """5/25 再平衡带宽：目标≥20% 用 5 个百分点，小仓位用目标的 25%（更早提示）。"""
+    if target is None or target <= 0:
+        return 0.05
+    return min(0.05, 0.25 * float(target))
+
+
 def valuation_tier(rules: list[dict], pe_pct: float | None) -> dict | None:
     """按 valuation_dca 规则 tiers 返回命中的档位。"""
     rule = next((r for r in rules if r.get("id") == "valuation_dca"), None)

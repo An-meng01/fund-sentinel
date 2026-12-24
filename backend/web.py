@@ -5,12 +5,17 @@
 
 接口：
     GET    /                         单页看板（frontend/index.html，CSS/JS 全部内联）
-    GET    /api/overview             组合快照 / 信号 / 定投倍数 / 估值雷达 / 最近操作
+    GET    /api/overview             组合快照 / 信号 / 定投倍数 / 定投计划 / 策略建议 / 估值雷达 / 最近操作
     GET    /api/nav?code=&days=      某只基金最近 N 个交易日净值
     GET    /api/transactions         最近交易流水
     POST   /api/transactions         记录一笔操作并自动刷新分析
     DELETE /api/transactions/<id>    撤销（作废）一笔操作并自动刷新分析
-    POST   /api/run                  触发任务 {"task": "update"|"check"|"report"|"daily"}
+    GET    /api/dca-plans            定投计划列表
+    POST   /api/dca-plans            新建定投计划
+    PATCH  /api/dca-plans/<id>       修改/暂停/恢复定投计划
+    DELETE /api/dca-plans/<id>       停用定投计划（保留历史流水）
+    POST   /api/strategy/reset-anchor 人工重设网格锚点（受下跌/高估值保护）
+    POST   /api/run                  触发任务 {"task": "update"|"check"|"report"|"dca"|"daily"}
 """
 from __future__ import annotations
 
@@ -21,11 +26,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import ledger
+from . import dca, ledger, strategy
 from .config import load_config
 from .dashboard import build_dashboard_data, render_dashboard
 from .db import Database
-from .tasks import apply_transaction, run_task, void_transaction
+from .tasks import (
+    apply_dca_plan,
+    apply_transaction,
+    disable_dca_plan,
+    reset_grid_anchor,
+    run_task,
+    update_dca_plan,
+    void_transaction,
+)
 
 
 def make_handler(root: Path | str | None = None):
@@ -122,12 +135,21 @@ def make_handler(root: Path | str | None = None):
                 except Exception as exc:  # noqa: BLE001
                     self._json({"ok": False, "message": str(exc)}, 500)
                 return
+            if path == "/api/dca-plans":
+                try:
+                    cfg = load_config(root=root)
+                    with Database(cfg.db_path) as db:
+                        plans = dca.list_plans(db, cfg)
+                    self._json({"ok": True, "plans": plans})
+                except Exception as exc:  # noqa: BLE001
+                    self._json({"ok": False, "message": str(exc)}, 500)
+                return
             self._json({"ok": False, "message": "not found"}, 404)
 
         # ---- POST ----
         def do_POST(self):
             url = urlparse(self.path)
-            if url.path not in ("/api/run", "/api/transactions"):
+            if url.path not in ("/api/run", "/api/transactions", "/api/dca-plans", "/api/strategy/reset-anchor"):
                 self._json({"ok": False, "message": "not found"}, 404)
                 return
             try:
@@ -143,6 +165,24 @@ def make_handler(root: Path | str | None = None):
                 except Exception as exc:  # noqa: BLE001
                     self._json({"ok": False, "message": f"任务执行失败：{exc}"}, 500)
                 return
+            if url.path == "/api/dca-plans":
+                try:
+                    result = apply_dca_plan(payload, root)
+                    self._json(result, 200)
+                except dca.DcaError as exc:
+                    self._json({"ok": False, "message": str(exc)}, 400)
+                except Exception as exc:  # noqa: BLE001
+                    self._json({"ok": False, "message": f"保存定投计划失败：{exc}"}, 500)
+                return
+            if url.path == "/api/strategy/reset-anchor":
+                try:
+                    result = reset_grid_anchor(str(payload.get("code") or ""), root)
+                    self._json(result, 200)
+                except strategy.StrategyError as exc:
+                    self._json({"ok": False, "message": str(exc)}, 400)
+                except Exception as exc:  # noqa: BLE001
+                    self._json({"ok": False, "message": f"重设锚点失败：{exc}"}, 500)
+                return
             try:
                 result = apply_transaction(payload, root)
                 self._json(result, 200)
@@ -151,13 +191,48 @@ def make_handler(root: Path | str | None = None):
             except Exception as exc:  # noqa: BLE001
                 self._json({"ok": False, "message": f"保存操作失败：{exc}"}, 500)
 
-        # ---- DELETE ----
-        def do_DELETE(self):
+        # ---- PATCH ----
+        def do_PATCH(self):
             url = urlparse(self.path)
-            prefix = "/api/transactions/"
+            prefix = "/api/dca-plans/"
             if not url.path.startswith(prefix):
                 self._json({"ok": False, "message": "not found"}, 404)
                 return
+            raw_id = url.path[len(prefix):].strip("/")
+            try:
+                plan_id = int(raw_id)
+                if plan_id <= 0:
+                    raise ValueError
+            except ValueError:
+                self._json({"ok": False, "message": "无效的定投计划编号"}, 400)
+                return
+            try:
+                payload = self._read_json()
+            except (ValueError, UnicodeDecodeError) as exc:
+                self._json({"ok": False, "message": f"请求格式错误：{exc}"}, 400)
+                return
+            try:
+                result = update_dca_plan(plan_id, payload, root)
+                self._json(result, 200)
+            except dca.DcaError as exc:
+                self._json({"ok": False, "message": str(exc)}, 400)
+            except Exception as exc:  # noqa: BLE001
+                self._json({"ok": False, "message": f"更新定投计划失败：{exc}"}, 500)
+
+        # ---- DELETE ----
+        def do_DELETE(self):
+            url = urlparse(self.path)
+            txn_prefix = "/api/transactions/"
+            plan_prefix = "/api/dca-plans/"
+            if url.path.startswith(txn_prefix):
+                self._delete_transaction(url, txn_prefix)
+                return
+            if url.path.startswith(plan_prefix):
+                self._disable_dca_plan(url, plan_prefix)
+                return
+            self._json({"ok": False, "message": "not found"}, 404)
+
+        def _delete_transaction(self, url, prefix: str) -> None:
             raw_id = url.path[len(prefix):].strip("/")
             try:
                 txn_id = int(raw_id)
@@ -173,6 +248,23 @@ def make_handler(root: Path | str | None = None):
                 self._json({"ok": False, "message": str(exc)}, 400)
             except Exception as exc:  # noqa: BLE001
                 self._json({"ok": False, "message": f"撤销操作失败：{exc}"}, 500)
+
+        def _disable_dca_plan(self, url, prefix: str) -> None:
+            raw_id = url.path[len(prefix):].strip("/")
+            try:
+                plan_id = int(raw_id)
+                if plan_id <= 0:
+                    raise ValueError
+            except ValueError:
+                self._json({"ok": False, "message": "无效的定投计划编号"}, 400)
+                return
+            try:
+                result = disable_dca_plan(plan_id, root)
+                self._json(result, 200)
+            except dca.DcaError as exc:
+                self._json({"ok": False, "message": str(exc)}, 400)
+            except Exception as exc:  # noqa: BLE001
+                self._json({"ok": False, "message": f"停用定投计划失败：{exc}"}, 500)
 
     return Handler
 

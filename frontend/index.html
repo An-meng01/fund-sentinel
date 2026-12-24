@@ -162,7 +162,7 @@ main { max-width: 1440px; margin: 0 auto; padding: 22px 28px 40px; }
 }
 body.live .static-note { display: none; }
 body:not(.live) .actions { display: none; }
-body:not(.live) .ledger-card { display: none; }
+body:not(.live) .ledger-card, body:not(.live) .dca-plan-card { display: none; }
 
 /* ============ 今日操作 / 交易台账 ============ */
 .txn-form { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 10px 12px; align-items: end; }
@@ -205,6 +205,56 @@ body:not(.live) .ledger-card { display: none; }
 }
 .txn-void:hover { color: var(--up); border-color: color-mix(in srgb, var(--up) 45%, transparent); }
 .txn-void:disabled { opacity: .45; cursor: not-allowed; }
+.plan-actions { display: flex; gap: 5px; flex-wrap: nowrap; }
+.plan-actions .txn-void.edit { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+.plan-status { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.plan-status.on { color: var(--teal); }
+.plan-status.off { color: var(--ink-3); }
+.dca-plan-summary { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--ink-2); margin-top: 10px; }
+.dca-plan-summary b { font-family: var(--num); color: var(--ink); }
+.dca-empty { padding: 18px 12px; text-align: center; color: var(--ink-3); font-size: 12.5px; border: 1px dashed var(--line-strong); border-radius: 10px; background: var(--card-2); }
+
+/* ============ 逐只策略建议 ============ */
+.strategy-card .card-head { margin-bottom: 10px; }
+.strat-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.strat-filters { display: flex; gap: 4px; flex-wrap: wrap; }
+.strat-filters .fbtn { border: 1px solid var(--line); background: var(--card); color: var(--ink-2); font-size: 11.5px; padding: 4px 9px; border-radius: 999px; cursor: pointer; font-family: inherit; }
+.strat-filters .fbtn.on { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, transparent); color: var(--accent); font-weight: 600; }
+.strat-summary { font-size: 11.5px; color: var(--ink-3); }
+.strat-list { display: flex; flex-direction: column; gap: 8px; max-height: 620px; overflow-y: auto; padding-right: 3px; }
+.strat-row { border: 1px solid var(--line); border-left: 3px solid var(--line-strong); border-radius: 11px; padding: 10px 12px; background: var(--card-2); }
+.strat-row.kind-buy { border-left-color: var(--accent); }
+.strat-row.kind-sell { border-left-color: var(--up); }
+.strat-row.kind-dca { border-left-color: var(--teal); }
+.strat-row.kind-review { border-left-color: var(--gold); }
+.strat-row.kind-pause { border-left-color: var(--ink-3); opacity: .9; }
+.strat-top { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.strat-fund { flex: 1 1 210px; min-width: 150px; display: flex; flex-direction: column; gap: 2px; }
+.strat-fund b { font-size: 13px; line-height: 1.35; }
+.strat-fund span { font-size: 11px; color: var(--ink-3); font-family: var(--num); }
+.role-chip { font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 6px; background: var(--neutral-soft); color: var(--ink-2); white-space: nowrap; }
+.role-chip.role-core_value, .role-chip.role-gold { background: var(--gold-soft); color: var(--gold); }
+.role-chip.role-grid, .role-chip.role-dca_limited { background: var(--accent-soft); color: var(--accent); }
+.role-chip.role-active { background: var(--violet-soft); color: var(--violet); }
+.role-chip.role-bond { background: var(--neutral-soft); color: var(--neutral); }
+.role-chip.role-watch { background: var(--up-soft); color: var(--up); }
+.strat-action { font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 7px; white-space: nowrap; border: 1px solid var(--line); background: var(--card); color: var(--ink-2); }
+.strat-action.buy { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); background: var(--accent-soft); }
+.strat-action.sell { color: var(--up); border-color: color-mix(in srgb, var(--up) 35%, transparent); background: var(--up-soft); }
+.strat-action.dca { color: var(--teal); border-color: color-mix(in srgb, var(--teal) 35%, transparent); background: var(--down-soft); }
+.strat-action.review { color: var(--gold); border-color: color-mix(in srgb, var(--gold) 40%, transparent); background: var(--gold-soft); }
+.strat-amt { font-family: var(--num); font-size: 13.5px; font-weight: 600; white-space: nowrap; min-width: 106px; text-align: right; }
+.strat-amt small { display: block; font-size: 10.5px; color: var(--ink-3); font-weight: 500; }
+.strat-meta { font-size: 11px; color: var(--ink-3); margin-top: 4px; }
+.strat-reason { font-size: 12.2px; color: var(--ink-2); line-height: 1.65; margin-top: 4px; }
+.strat-levels { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.grid-lv { font-size: 11px; font-family: var(--num); padding: 2px 7px; border-radius: 6px; background: var(--card); border: 1px solid var(--line); color: var(--ink-2); white-space: nowrap; }
+.grid-lv.hit { border-color: color-mix(in srgb, var(--accent) 50%, transparent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.grid-lv small { font-family: var(--font); font-size: 10px; color: var(--ink-3); margin-left: 3px; }
+.anchor-line { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 11px; color: var(--ink-3); margin-top: 5px; }
+.anchor-line .mini-btn { appearance: none; cursor: pointer; border: 1px solid var(--line-strong); background: var(--card); color: var(--ink-2); border-radius: 6px; padding: 1px 7px; font-size: 10.5px; }
+.anchor-line .mini-btn:hover { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.anchor-line .mini-btn:disabled { opacity: .45; cursor: not-allowed; }
 
 /* ============ KPI 卡片 ============ */
 .kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
@@ -432,6 +482,9 @@ footer { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
   .txn-field.span-2, .txn-field.span-3, .txn-field.span-4, .txn-field.span-6 { grid-column: span 1; }
   .txn-actions { align-items: stretch; }
   .txn-actions .btn { justify-content: center; }
+  .strat-list { max-height: 520px; }
+  .strat-amt { text-align: left; min-width: 0; }
+  .plan-actions { flex-wrap: wrap; }
   .hero h2 { font-size: 21px; }
   .date-pill { display: none; }
   .nav-stats { grid-template-columns: repeat(2, 1fr); }
@@ -466,7 +519,8 @@ footer { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
       <p class="sub" id="heroSub">正在加载数据…</p>
     </div>
     <div class="actions" id="actions">
-      <button class="btn primary" data-task="daily" title="抓取净值 → 跑规则 → 生成报告与快照"><span class="spin"></span><span class="lbl">一键更新</span></button>
+      <button class="btn primary" data-task="daily" title="抓取净值 → 执行定投 → 跑规则 → 生成报告与快照"><span class="spin"></span><span class="lbl">一键更新</span></button>
+      <button class="btn" data-task="dca" title="把今天到期的定投计划写入在途（不联网）"><span class="spin"></span><span class="lbl">执行定投</span></button>
       <button class="btn" data-task="update" title="只抓取最新净值与指数估值"><span class="spin"></span><span class="lbl">抓净值</span></button>
       <button class="btn" data-task="check" title="只跑规则引擎"><span class="spin"></span><span class="lbl">跑规则</span></button>
       <button class="btn" data-task="report" title="只重新生成报告"><span class="spin"></span><span class="lbl">生成报告</span></button>
@@ -552,6 +606,96 @@ footer { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--line);
           </table>
         </div>
         <div class="table-foot"><span>移动加权平均成本；在途先计成本，确认后转份额；撤销会重算，不能撤销会导致后续流水失效的记录。</span></div>
+      </section>
+
+      <!-- 定投计划（限额基金专用） -->
+      <section class="card dca-plan-card" id="dcaPlanCard">
+        <div class="card-head">
+          <h3 class="card-title"><span class="dot"></span>定投计划</h3>
+          <span class="card-sub">登记后每日任务自动写入在途 · 纳指/标普等限购基金不做网格</span>
+        </div>
+        <form id="dcaForm" class="txn-form" novalidate autocomplete="off">
+          <div class="txn-field span-4">
+            <label for="dcaPlanCode">基金</label>
+            <select class="txn-select" id="dcaPlanCode"></select>
+          </div>
+          <div class="txn-field span-2">
+            <label for="dcaAmount">单次金额（元）</label>
+            <input class="txn-input num" id="dcaAmount" type="text" inputmode="decimal" placeholder="如 100">
+          </div>
+          <div class="txn-field span-3">
+            <label for="dcaFrequency">频率</label>
+            <select class="txn-select" id="dcaFrequency">
+              <option value="daily">每个交易日（周一至周五）</option>
+              <option value="weekly">每周</option>
+              <option value="monthly">每月</option>
+            </select>
+          </div>
+          <div class="txn-field span-3" id="dcaExtraWrap" hidden>
+            <label for="dcaExtraSelect" id="dcaExtraLabel">星期</label>
+            <select class="txn-select" id="dcaExtraSelect"></select>
+            <input class="txn-input num" id="dcaExtraNum" type="number" min="1" max="28" step="1" value="1" hidden>
+          </div>
+          <div class="txn-field span-2">
+            <label for="dcaStartDate">开始日期</label>
+            <input class="txn-input" id="dcaStartDate" type="date">
+          </div>
+          <div class="txn-field span-2">
+            <label for="dcaEndDate">结束日期（可选）</label>
+            <input class="txn-input" id="dcaEndDate" type="date">
+          </div>
+          <div class="txn-field span-8">
+            <label for="dcaNote">备注</label>
+            <input class="txn-input" id="dcaNote" type="text" maxlength="200" placeholder="例如：摩根纳指100 每日最大限额">
+          </div>
+        </form>
+        <div class="txn-actions">
+          <div class="txn-hint" id="dcaHint">登记当天不自动补写（今天若已手工买入，首次自动执行从下一个交易日开始）；到期只写入「在途买入」，确认份额后用「在途确认」录入。</div>
+          <button class="btn primary" id="dcaSubmit" type="submit" form="dcaForm" title="保存定投计划并自动刷新"><span class="spin"></span><span class="lbl">保存定投计划</span></button>
+        </div>
+        <div class="dca-plan-summary" id="dcaPlanSummary"></div>
+        <div class="txn-list-head">
+          <span class="txn-list-title">已登记计划</span>
+          <span class="card-sub" id="dcaPlanCount">—</span>
+        </div>
+        <div class="table-scroll">
+          <table class="holdings txn-table">
+            <thead>
+              <tr>
+                <th>基金</th>
+                <th>单次（元）</th>
+                <th>频率</th>
+                <th>首次 / 结束</th>
+                <th>状态</th>
+                <th>已执行</th>
+                <th>累计（元）</th>
+                <th>最近执行</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="dcaPlanBody"></tbody>
+          </table>
+        </div>
+        <div class="table-foot"><span>每个计划每个交易日只写一次，停服后补跑也不会重复；暂停后重新启用不会补写暂停期间；删除 = 停用并保留历史流水。</span></div>
+      </section>
+
+      <!-- 逐只策略建议 -->
+      <section class="card strategy-card" id="strategyCard">
+        <div class="card-head">
+          <h3 class="card-title"><span class="dot"></span>逐只投资策略建议</h3>
+          <div class="strat-tools">
+            <div class="strat-filters" id="stratFilters">
+              <button class="fbtn on" data-sfilter="all" type="button">全部</button>
+              <button class="fbtn" data-sfilter="trade" type="button">买入/卖出</button>
+              <button class="fbtn" data-sfilter="grid" type="button">网格</button>
+              <button class="fbtn" data-sfilter="dca" type="button">定投</button>
+              <button class="fbtn" data-sfilter="review" type="button">复核/暂停</button>
+            </div>
+            <span class="strat-summary" id="stratSummary"></span>
+          </div>
+        </div>
+        <div class="strat-list" id="strategyList"></div>
+        <div class="table-foot"><span>网格锚点 P0 取策略参考日净值，不是每天重设；步长 = 0.5×近250日年化波动率（默认 8%~15%）；三档预算 20%/30%/50%，反弹一格卖一格。满 180 天且净值回到锚点上方、估值&lt;70%分位才上移锚点，下跌中不重设。限额基金只定投、不网格。</span></div>
       </section>
 
       <!-- 资产配置 -->
@@ -687,12 +831,13 @@ window.__BOOT__ = __BOOT_DATA__;
   const CAT_COLORS = { bond: '#315c8c', a_core: '#2d8a78', a_satellite: '#c0603a', overseas: '#6d5aa8', gold: '#c49a3a' };
   const RULE_STYLE = {
     valuation_dca: { c: '#315c8c', bg: 'rgba(49,92,140,.12)' },
+    grid: { c: '#2d8a78', bg: 'rgba(45,138,120,.12)' },
+    active_review: { c: '#b98a2e', bg: 'rgba(185,138,46,.14)' },
     take_profit: { c: '#c8402f', bg: 'rgba(200,64,47,.11)' },
     rebalance: { c: '#2d8a78', bg: 'rgba(45,138,120,.12)' },
-    drawdown_buy: { c: '#b98a2e', bg: 'rgba(185,138,46,.14)' },
     position_cap: { c: '#6d5aa8', bg: 'rgba(109,90,168,.13)' }
   };
-  const RULE_SHORT = { valuation_dca: '定投', take_profit: '止盈', rebalance: '再平衡', drawdown_buy: '回撤', position_cap: '上限' };
+  const RULE_SHORT = { valuation_dca: '定投', grid: '网格', active_review: '主动复核', take_profit: '止盈', rebalance: '再平衡', position_cap: '上限' };
 
   const state = {
     data: null,
@@ -700,6 +845,7 @@ window.__BOOT__ = __BOOT_DATA__;
     platformFilter: 'all',
     sort: { key: 'market_value', dir: -1 },
     radarFilter: 'all',
+    strategyFilter: 'all',
     nav: { code: null, days: 250, series: [], hover: null, geom: null, reqId: 0 },
     taskRunning: false
   };
@@ -1104,7 +1250,12 @@ window.__BOOT__ = __BOOT_DATA__;
       submit.disabled = busy;
       submit.classList.toggle('loading', busy && source === 'txn');
     }
-    $$('#txnListBody button[data-void]').forEach((b) => { b.disabled = busy; });
+    const dcaSubmit = $('#dcaSubmit');
+    if (dcaSubmit) {
+      dcaSubmit.disabled = busy;
+      dcaSubmit.classList.toggle('loading', busy && source === 'dca');
+    }
+    $$('#txnListBody button[data-void], #dcaPlanBody button, #strategyList button[data-reset-anchor]').forEach((b) => { b.disabled = busy; });
   }
 
   async function submitTransaction(ev) {
@@ -1140,6 +1291,248 @@ window.__BOOT__ = __BOOT_DATA__;
       if (!res.ok) { showBanner('err', '✗ ' + esc(res.message || '撤销失败')); return; }
       showBanner('ok', '✓ ' + esc(res.message || '已撤销'));
       try { await refreshLive(); } catch (err) { showBanner('err', '已撤销，但刷新看板失败：' + esc(err.message || err)); }
+    } catch (err) {
+      showBanner('err', '✗ 请求失败：' + esc(err.message || err));
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  /* ============ 定投计划 ============ */
+  function updateDcaScheduleField() {
+    const freqEl = $('#dcaFrequency');
+    const wrap = $('#dcaExtraWrap');
+    if (!freqEl || !wrap) return;
+    const freq = freqEl.value;
+    if (freq === 'daily') { wrap.hidden = true; return; }
+    wrap.hidden = false;
+    const sel = $('#dcaExtraSelect'), num = $('#dcaExtraNum'), lab = $('#dcaExtraLabel');
+    if (freq === 'weekly') {
+      lab.textContent = '星期';
+      if (!sel.dataset.ready) {
+        sel.innerHTML = [['0', '周一'], ['1', '周二'], ['2', '周三'], ['3', '周四'], ['4', '周五']]
+          .map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
+        sel.dataset.ready = '1';
+      }
+      sel.hidden = false; num.hidden = true;
+    } else {
+      lab.textContent = '每月几日（1~28）';
+      sel.hidden = true; num.hidden = false;
+      if (!num.value) num.value = '1';
+    }
+  }
+
+  function renderDcaPlans(d) {
+    const sel = $('#dcaPlanCode');
+    if (sel) {
+      const prev = sel.value;
+      const html = (d.positions || []).map((p) =>
+        `<option value="${esc(p.code)}">${esc(p.name)}（${esc(p.code)}）${p.platform_label ? ' · ' + esc(p.platform_label) : ''}</option>`
+      ).join('');
+      if (sel.dataset.sig !== html) { sel.innerHTML = html; sel.dataset.sig = html; }
+      if (prev && (d.positions || []).some((p) => p.code === prev)) sel.value = prev;
+    }
+    const plans = d.dca_plans || [];
+    const active = plans.filter((p) => p.enabled);
+    const dailyTotal = active.filter((p) => p.frequency === 'daily').reduce((s, p) => s + Number(p.amount || 0), 0);
+    const totalInvested = active.reduce((s, p) => s + Number(p.invested_amount || 0), 0);
+    const summary = $('#dcaPlanSummary');
+    if (summary) {
+      summary.innerHTML = plans.length
+        ? `<span>启用中 <b>${active.length}</b> / 共 ${plans.length} 个计划</span><span>每日计划合计 <b>${fmtMoney(dailyTotal)}</b> 元/交易日</span><span>启用计划累计已执行 <b>${fmtMoney(totalInvested)}</b> 元</span><span class="muted">自动写入的是在途，确认份额后在「今日操作 → 在途确认」录入</span>`
+        : '';
+    }
+    const cnt = $('#dcaPlanCount');
+    if (cnt) cnt.textContent = plans.length ? `${active.length} 个启用 · 共 ${plans.length} 个` : '暂无计划';
+    const body = $('#dcaPlanBody');
+    if (!body) return;
+    if (!plans.length) {
+      body.innerHTML = '<tr><td colspan="9"><div class="dca-empty">还没有定投计划。为纳指/标普等限购基金登记每日额度后，系统会在每天的任务中自动把到期定投写入在途。</div></td></tr>';
+      return;
+    }
+    body.innerHTML = plans.map((p) => {
+      const stateCls = p.enabled ? 'on' : 'off';
+      const stateTxt = p.enabled ? '● 启用' : '○ 暂停';
+      const dis = state.taskRunning ? ' disabled' : '';
+      return `<tr>
+        <td><div class="fund-cell"><span class="fname">${esc(p.name)}</span><span class="fcode">${esc(p.code)}${p.platform_label ? ` · ${esc(p.platform_label)}` : ''}</span></div></td>
+        <td class="num">${fmtMoney(p.amount)}</td>
+        <td>${esc(p.schedule_label)}</td>
+        <td class="num">${esc(p.active_from)}${p.end_date ? ' / ' + esc(p.end_date) : ' / 长期'}</td>
+        <td><span class="plan-status ${stateCls}">${stateTxt}</span></td>
+        <td class="num">${Number(p.exec_count || 0)} 次</td>
+        <td class="num">${fmtMoney(p.invested_amount || 0)}</td>
+        <td class="num">${p.last_exec_date ? esc(p.last_exec_date) : '<span class="muted">—</span>'}</td>
+        <td><div class="plan-actions">
+          <button class="txn-void edit" type="button" data-dca-edit="${Number(p.id)}"${dis}>改额</button>
+          <button class="txn-void" type="button" data-dca-toggle="${Number(p.id)}"${dis}>${p.enabled ? '暂停' : '启用'}</button>
+          <button class="txn-void" type="button" data-dca-disable="${Number(p.id)}"${dis}>删除</button>
+        </div></td>
+      </tr>`;
+    }).join('');
+  }
+
+  function collectDcaPayload() {
+    const code = $('#dcaPlanCode') ? $('#dcaPlanCode').value : '';
+    if (!code) throw new Error('请选择基金');
+    const amount = parseOptionalNumber($('#dcaAmount').value, '单次金额');
+    if (amount == null || amount <= 0) throw new Error('单次金额必须大于 0');
+    const frequency = $('#dcaFrequency').value;
+    const payload = { code, amount, frequency, weekdays_only: true, note: $('#dcaNote').value.trim() };
+    if (frequency === 'weekly') payload.day_of_week = Number($('#dcaExtraSelect').value);
+    if (frequency === 'monthly') {
+      const dm = Number($('#dcaExtraNum').value);
+      if (!Number.isInteger(dm) || dm < 1 || dm > 28) throw new Error('每月定投日期需为 1~28 的整数');
+      payload.day_of_month = dm;
+    }
+    const start = $('#dcaStartDate').value;
+    if (!start) throw new Error('请选择开始日期');
+    if (start < todayStr()) throw new Error('开始日期不能早于今天（历史定投请用「今日操作」手工补记）');
+    payload.start_date = start;
+    const end = $('#dcaEndDate').value;
+    if (end) {
+      if (end < start) throw new Error('结束日期不能早于开始日期');
+      payload.end_date = end;
+    }
+    return payload;
+  }
+
+  async function submitDcaPlan(ev) {
+    if (ev) ev.preventDefault();
+    if (state.taskRunning || !IS_LIVE) return;
+    let payload;
+    try { payload = collectDcaPayload(); } catch (err) { showBanner('err', '✗ ' + esc(err.message || err)); return; }
+    setActionBusy(true, 'dca');
+    showBanner('info', BUSY_SPIN + '<span>正在保存定投计划并刷新报告与看板…</span>');
+    try {
+      const r = await fetch('/api/dca-plans', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      const res = await r.json().catch(() => ({ ok: false, message: '服务器返回异常（HTTP ' + r.status + '）' }));
+      if (!res.ok) { showBanner('err', '✗ ' + esc(res.message || '保存失败')); return; }
+      $('#dcaAmount').value = ''; $('#dcaNote').value = '';
+      showBanner('ok', '✓ ' + esc(res.message || '定投计划已保存'));
+      try { await refreshLive(); } catch (err) { showBanner('err', '计划已保存，但刷新看板失败：' + esc(err.message || err)); }
+    } catch (err) {
+      showBanner('err', '✗ 请求失败：' + esc(err.message || err));
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function patchDcaPlan(id, payload, loadingTxt) {
+    if (state.taskRunning || !IS_LIVE) return;
+    setActionBusy(true, 'dca');
+    showBanner('info', BUSY_SPIN + `<span>${esc(loadingTxt || '正在更新定投计划…')}</span>`);
+    try {
+      const r = await fetch('/api/dca-plans/' + encodeURIComponent(id), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      const res = await r.json().catch(() => ({ ok: false, message: '服务器返回异常（HTTP ' + r.status + '）' }));
+      if (!res.ok) { showBanner('err', '✗ ' + esc(res.message || '更新失败')); return; }
+      showBanner('ok', '✓ ' + esc(res.message || '已更新'));
+      try { await refreshLive(); } catch (err) { showBanner('err', '已更新，但刷新看板失败：' + esc(err.message || err)); }
+    } catch (err) {
+      showBanner('err', '✗ 请求失败：' + esc(err.message || err));
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  function toggleDcaPlan(plan) {
+    patchDcaPlan(plan.id, { enabled: !plan.enabled }, plan.enabled ? '正在暂停定投计划…' : '正在启用定投计划…');
+  }
+
+  function editDcaPlanAmount(plan) {
+    if (state.taskRunning || !IS_LIVE) return;
+    const raw = window.prompt(`修改「${plan.name}」单次定投金额（元）：`, String(plan.amount));
+    if (raw == null) return;
+    let v;
+    try { v = parseOptionalNumber(raw, '单次金额'); } catch (err) { showBanner('err', '✗ ' + esc(err.message || err)); return; }
+    if (v == null || v <= 0) { showBanner('err', '✗ 单次金额必须大于 0'); return; }
+    patchDcaPlan(plan.id, { amount: v }, '正在修改定投额度…');
+  }
+
+  async function disableDcaPlan(plan) {
+    if (state.taskRunning || !IS_LIVE) return;
+    if (!window.confirm(`确定删除定投计划「${plan.name}」吗？\n删除后不再自动写入，历史流水会保留。`)) return;
+    setActionBusy(true, 'dca');
+    showBanner('info', BUSY_SPIN + '<span>正在停用定投计划…</span>');
+    try {
+      const r = await fetch('/api/dca-plans/' + encodeURIComponent(plan.id), { method: 'DELETE' });
+      const res = await r.json().catch(() => ({ ok: false, message: '服务器返回异常（HTTP ' + r.status + '）' }));
+      if (!res.ok) { showBanner('err', '✗ ' + esc(res.message || '停用失败')); return; }
+      showBanner('ok', '✓ ' + esc(res.message || '已停用'));
+      try { await refreshLive(); } catch (err) { showBanner('err', '已停用，但刷新看板失败：' + esc(err.message || err)); }
+    } catch (err) {
+      showBanner('err', '✗ 请求失败：' + esc(err.message || err));
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  /* ============ 逐只策略建议 ============ */
+  function strategyMatches(s, f) {
+    if (f === 'all') return true;
+    if (f === 'trade') return s.action_kind === 'buy' || s.action_kind === 'sell';
+    if (f === 'grid') return (s.levels || []).length > 0;
+    if (f === 'dca') return s.role === 'dca_limited' || s.action_kind === 'dca';
+    if (f === 'review') return s.action_kind === 'review' || s.action_kind === 'pause';
+    return true;
+  }
+
+  function renderStrategies(d) {
+    const list = d.strategies || [];
+    const sums = (d.strategy_summary && d.strategy_summary.counts) || {};
+    const sumEl = $('#stratSummary');
+    if (sumEl) {
+      sumEl.textContent = `买 ${sums.buy || 0} · 卖 ${sums.sell || 0} · 定投 ${sums.dca || 0} · 复核 ${sums.review || 0} · 暂停 ${sums.pause || 0} · 持有 ${sums.hold || 0}`;
+    }
+    const box = $('#strategyList');
+    if (!box) return;
+    const rows = list.filter((s) => strategyMatches(s, state.strategyFilter));
+    if (!rows.length) {
+      box.innerHTML = '<div class="empty"><b>该筛选下暂无策略</b>换一个筛选条件查看。</div>';
+      return;
+    }
+    box.innerHTML = rows.map((s) => {
+      const amt = s.amount_yuan > 0
+        ? `<div class="strat-amt">${fmtMoney(s.amount_yuan)} 元${s.amount_pct != null ? `<small>占总资产 ${fmtPct(s.amount_pct)}</small>` : ''}</div>`
+        : '<div class="strat-amt muted">—</div>';
+      const levels = (s.levels || []).length
+        ? `<div class="strat-levels">${s.levels.map((l) =>
+            `<span class="grid-lv ${l.status === '已进入' ? 'hit' : ''}">第${l.level}档 ${Number(l.nav).toFixed(4)} · ${fmtMoney(l.amount_yuan)}元${l.amount_pct != null ? `<small>${fmtPct(l.amount_pct)}</small>` : ''}${l.status === '已进入' ? ' ●' : ''}</span>`
+          ).join('')}</div>`
+        : '';
+      let anchorHtml = '';
+      if (s.anchor) {
+        const a = s.anchor;
+        anchorHtml = `<div class="anchor-line"><span>锚点 P0=<b>${Number(a.p0).toFixed(4)}</b>（${esc(a.date || '—')}）· 步长 ${fmtPct(a.step)} · 下次复核 ${esc(a.next_review || '—')}</span>${IS_LIVE ? `<button class="mini-btn" type="button" data-reset-anchor="${esc(s.code)}"${state.taskRunning ? ' disabled' : ''}>重设锚点</button>` : ''}</div>`;
+      } else if (s.detail) {
+        anchorHtml = `<div class="anchor-line"><span>${esc(s.detail)}</span></div>`;
+      }
+      return `<div class="strat-row kind-${esc(s.action_kind)}">
+        <div class="strat-top">
+          <div class="strat-fund"><b>${esc(s.name)}</b><span>${esc(s.code)} · ${esc(s.category_label)} · 仓位 ${fmtPct(s.weight)} / 上限 ${fmtPct(s.max_weight)}</span></div>
+          <span class="role-chip role-${esc(s.role)}">${esc(s.role_label)}</span>
+          <span class="strat-action ${esc(s.action_kind)}">${esc(s.action)}</span>
+          ${amt}
+        </div>
+        <div class="strat-meta">${esc(s.strategy_name)}</div>
+        <div class="strat-reason">${esc(s.reason || '')}</div>
+        ${levels}
+        ${anchorHtml}
+      </div>`;
+    }).join('');
+  }
+
+  async function resetAnchor(code, name) {
+    if (state.taskRunning || !IS_LIVE) return;
+    if (!window.confirm(`确定按最新净值重设「${name}」的网格锚点吗？\n保护条件：下跌中（净值低于旧锚点+0.5步长）或关联指数估值≥70%分位时，后端会拒绝；历史锚点会保留。`)) return;
+    setActionBusy(true, 'anchor');
+    showBanner('info', BUSY_SPIN + '<span>正在复核并重设锚点…</span>');
+    try {
+      const r = await fetch('/api/strategy/reset-anchor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
+      const res = await r.json().catch(() => ({ ok: false, message: '服务器返回异常（HTTP ' + r.status + '）' }));
+      if (!res.ok) { showBanner('err', '✗ ' + esc(res.message || '重设失败')); return; }
+      showBanner('ok', '✓ ' + esc(res.message || '锚点已重设'));
+      try { await refreshLive(); } catch (err) { showBanner('err', '锚点已重设，但刷新看板失败：' + esc(err.message || err)); }
     } catch (err) {
       showBanner('err', '✗ 请求失败：' + esc(err.message || err));
     } finally {
@@ -1325,8 +1718,9 @@ window.__BOOT__ = __BOOT_DATA__;
     renderPlatformChips(d);
     renderHoldings(d);
     renderDca(d);
+    renderStrategies(d);
     renderRadar(d);
-    if (IS_LIVE) renderLedger(d);
+    if (IS_LIVE) { renderLedger(d); renderDcaPlans(d); }
     initNavSelect(d);
   }
 
@@ -1343,7 +1737,8 @@ window.__BOOT__ = __BOOT_DATA__;
 
   /* ============ 任务按钮 ============ */
   const TASK_TEXT = {
-    daily: '一键更新：抓净值 → 跑规则 → 生成报告（约 30 秒）',
+    daily: '一键更新：抓净值 → 执行定投 → 跑规则 → 生成报告（约 30 秒）',
+    dca: '执行到期定投计划并写入在途（约 1 秒）',
     update: '抓取最新净值与指数估值（约 30 秒）',
     check: '运行规则引擎（约 1 秒）',
     report: '重新生成 Markdown 报告与快照（约 1 秒）'
@@ -1396,6 +1791,41 @@ window.__BOOT__ = __BOOT_DATA__;
       const txn = ((state.data && state.data.transactions) || []).find((t) => Number(t.id) === Number(btn.dataset.void));
       if (txn) voidTransaction(txn);
     });
+    const dcaForm = $('#dcaForm');
+    if (dcaForm) dcaForm.addEventListener('submit', submitDcaPlan);
+    const dcaFreq = $('#dcaFrequency');
+    if (dcaFreq) dcaFreq.addEventListener('change', updateDcaScheduleField);
+    const dcaBody = $('#dcaPlanBody');
+    if (dcaBody) dcaBody.addEventListener('click', (e) => {
+      const btn = e.target.closest('button');
+      if (!btn || state.taskRunning) return;
+      const plans = (state.data && state.data.dca_plans) || [];
+      if (btn.dataset.dcaEdit) {
+        const plan = plans.find((p) => Number(p.id) === Number(btn.dataset.dcaEdit));
+        if (plan) editDcaPlanAmount(plan);
+      } else if (btn.dataset.dcaToggle) {
+        const plan = plans.find((p) => Number(p.id) === Number(btn.dataset.dcaToggle));
+        if (plan) toggleDcaPlan(plan);
+      } else if (btn.dataset.dcaDisable) {
+        const plan = plans.find((p) => Number(p.id) === Number(btn.dataset.dcaDisable));
+        if (plan) disableDcaPlan(plan);
+      }
+    });
+    const stratFilters = $('#stratFilters');
+    if (stratFilters) stratFilters.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-sfilter]');
+      if (!b) return;
+      state.strategyFilter = b.dataset.sfilter;
+      $$('#stratFilters .fbtn').forEach((x) => x.classList.toggle('on', x === b));
+      if (state.data) renderStrategies(state.data);
+    });
+    const stratList = $('#strategyList');
+    if (stratList) stratList.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-reset-anchor]');
+      if (!btn || state.taskRunning) return;
+      const s = ((state.data && state.data.strategies) || []).find((x) => x.code === btn.dataset.resetAnchor);
+      if (s) resetAnchor(s.code, s.name);
+    });
     $('#holdingSearch').addEventListener('input', (e) => { state.holdingsQuery = e.target.value; if (state.data) renderHoldings(state.data); });
     $('#platformFilters').addEventListener('click', (e) => {
       const b = e.target.closest('button[data-platform]');
@@ -1427,6 +1857,11 @@ window.__BOOT__ = __BOOT_DATA__;
     initTheme();
     const dateEl = $('#txnDate');
     if (dateEl) { dateEl.max = todayStr(); dateEl.value = todayStr(); }
+    const dcaStart = $('#dcaStartDate');
+    if (dcaStart) { dcaStart.min = todayStr(); dcaStart.value = todayStr(); }
+    const dcaEnd = $('#dcaEndDate');
+    if (dcaEnd) dcaEnd.min = todayStr();
+    updateDcaScheduleField();
     bindEvents();
     if (IS_LIVE) {
       document.body.classList.add('live');
