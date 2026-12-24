@@ -3,6 +3,33 @@
 > 格式参考 Keep a Changelog；按版本倒序记录。提交哈希以 `git log` 为准。
 > 更新日期：2026-12-24
 
+## [v0.7] — 2026-12-24 — P1 技术债清理：展示与编排单一事实来源
+
+### Changed
+
+- **信号展示收敛**：新增 `backend/presenters.py` 作为唯一事实来源（`RULE_NAMES / ACTION_LABELS / rule_name / action_label / signal_object`）；`report.py`、`dashboard.py`、`notify.py` 改为调用它，删除 `report.py` 的映射与行内分支、`web.py` 的 `_action_label/_signal_object`、`notify.py` 的 `RULE_NAMES` 副本。`take_profit_t*` 统一为 `分批止盈（第 N 档）`；大类对象统一为 `名称（大类）`。
+- **任务编排收敛**：新增 `backend/tasks.py`（`run_update / run_check / run_report / run_daily / run_task`、`TASKS`、`_TASK_LOCK`）作为 CLI、Web API、计划任务共用的流水线；删除 `cli.py` 的 `cmd_update/cmd_check/cmd_report/cmd_daily` 与 `web.py` 内的 `run_task` 副本，CLI 与 Web 只做各自的展示/响应。
+- **HTTP 与看板分离**：新增 `backend/dashboard.py`（`build_dashboard_data / render_dashboard / write_dashboard_static`、`FRONTEND_DIR/INDEX_FILE/BOOT_TOKEN/NAV_POINTS_STATIC`）；`backend/web.py` 只保留 `make_handler / serve` 传输层。
+- **契约说明**：`tasks.run_check` 返回 `{"date", "created", "new"}`（原 CLI 内部 tuple 已无调用方）；Web `run_task("daily")` 的 `run_log(daily)` detail 统一与 CLI 一致为 `signals=… report=… push=…`。
+
+### Added
+
+- `tests/test_core.py` 新增 `TestPresenters`（2 个）、`TestTasks`（2 个，mock 网络/推送验证 `run_task("daily")` 共用流水线并写 `run_log`）、`TestWeb.test_signal_presentation_consistent_between_report_and_dashboard`（1 个）；测试数 14 → 19。
+- `docs/DECISIONS.md` 新增 D011（信号展示与任务编排单一事实来源）；`docs/ARCHITECTURE_REVIEW.md` 追加 2026-12-24 复查记录并关闭 AR-20261224-1 / AR-20261224-2；同步更新 `ARCHITECTURE.md`、`API.md`、`DATABASE.md`、`ROADMAP.md`、`README.md` 与 `project-memory/`。
+
+### Verified
+
+- `python -m unittest discover -s tests -v`：19 个用例全部通过（约 2–4 秒，离线）。
+- `python -m backend check` / `report` / `dashboard` 正常生成日报与静态看板。
+- `python -m backend serve --no-open` + `/api/overview`（ok=true、live=true、33 只 / 13 条信号，信号文案来自 `presenters.py`）、未知任务 HTTP 400、`shot.py` 无头浏览器 consoleErrors 0、平台筛选 33 / 27 / 6；测试后服务已停止，8765 端口空闲。
+
+### Fixed
+
+- 关闭 AR-20261224-1（信号展示重复且 `take_profit_t1` 文案漂移）。
+- 关闭 AR-20261224-2（`daily` 流水线在 CLI 与 Web 双实现）。
+
+---
+
 ## [v0.6] — 2026-12-24 — 工程架构与协作文档体系
 
 ### Changed
@@ -33,10 +60,10 @@
 
 - 清理遗留的旧 `python -m fundmon serve` 进程与迁移带入的旧 `__pycache__`，避免实时接口加载旧 `Holding` 定义报错。
 
-### Known debt（基线审查登记，未在本版本修复）
+### Known debt（基线审查登记；AR-1/AR-2 已在 v0.7 关闭）
 
-- AR-20261224-1（P1）：信号展示在 `report.py` / `web.py` 重复且 `take_profit` 文案已不一致。
-- AR-20261224-2（P1）：每日流水线在 `cli.py` / `web.py` 重复实现。
+- AR-20261224-1（P1）：信号展示在 `report.py` / `web.py` 重复且 `take_profit` 文案已不一致（v0.7 已关闭）。
+- AR-20261224-2（P1）：每日流水线在 `cli.py` / `web.py` 重复实现（v0.7 已关闭）。
 - AR-20261224-3（P2）：测试覆盖空白（config/db/notify/fetch 异常/CLI）。
 - AR-20261224-4（P2）：`frontend/index.html` 1,073 行，持续监控。
 

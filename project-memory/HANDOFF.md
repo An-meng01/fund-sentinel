@@ -2,11 +2,11 @@
 
 > 用途：新会话 / 下一个 AI 从这里快速接手，不必回读历史对话。
 > 最后更新：2026-12-24
-> 交接时仓库状态：v0.6 工程架构与协作文档体系完成，已提交并推送（最新提交见 `git log --oneline -5`）。
+> 交接时仓库状态：v0.7 P1 技术债清理完成（提交 `bca5291` 代码/测试 + 文档/记忆同步提交），再往前为 v0.6 工程架构与协作文档体系（最新提交见 `git log --oneline -5`）。
 
 ## 1. 一句话现状
 
-基金哨兵是本地 Python 3.13 + SQLite + 单页原生前端的个人基金监控工具，已支持 33 只多平台持仓（支付宝 + 天天基金，含在途金额）、五类规则、日报、辐射雷达与本地 Web 看板；本轮刚完成 `backend/` + `frontend/` 目录重构，并建立了 `AGENTS.md`、完整 `docs/` 与 `project-memory/` 体系。
+基金哨兵是本地 Python 3.13 + SQLite + 单页原生前端的个人基金监控工具，已支持 33 只多平台持仓（支付宝 + 天天基金，含在途金额）、五类规则、日报、低位指数雷达与本地 Web 看板；v0.6 完成 `backend/` + `frontend/` 目录重构与 `AGENTS.md`、`docs/`、`project-memory/` 体系，v0.7 已关闭两项 P1 技术债（信号展示与任务编排各收敛为单一事实来源），当前无未关闭 P1。
 
 ## 2. 接手必读（按顺序）
 
@@ -15,37 +15,41 @@
 3. `project-memory/TASKS.md` —— 当前待办与待用户确认事项。
 4. 与任务相关的 `docs/`：架构看 `ARCHITECTURE.md`，表结构看 `DATABASE.md`，接口/命令看 `API.md`，决策背景看 `DECISIONS.md`，排期看 `ROADMAP.md`，架构审查看 `ARCHITECTURE_REVIEW.md`。
 
-## 3. 本轮完成了什么
+## 3. 本轮完成了什么（v0.7 P1 整改，2026-12-24）
 
-- 目录迁移：`fundmon/` → `backend/`（入口 `python -m backend`）；`fundmon/web/index.html` → `frontend/index.html`；`backend/web.py` 的 `INDEX_FILE` 指向根目录 `frontend/index.html`。旧 `fundmon/` 与 `backend/web/` 目录已不存在。
+- 新增 `backend/presenters.py`：`RULE_NAMES / ACTION_LABELS / rule_name / action_label / signal_object` 成为信号展示唯一事实来源；`report.py`、`dashboard.py`、`notify.py` 共用，删除旧的重复映射与行内分支；`take_profit_t*` 统一 `分批止盈（第 N 档）`，大类对象统一 `名称（大类）`。
+- 新增 `backend/tasks.py`：`run_update / run_check / run_report / run_daily / run_task`、`TASKS`、`_TASK_LOCK` 成为任务编排唯一实现；删除 `cli.py` 的 `cmd_update/check/report/daily` 与 `web.py` 的 `run_task` 副本；CLI 与 Web 共用 `run_daily`，`run_log(daily)` detail 统一 `signals=… report=… push=…`。
+- 新增 `backend/dashboard.py`：从 `web.py` 拆出 `build_dashboard_data / render_dashboard / write_dashboard_static` 与前端路径常量；`web.py` 只保留 `make_handler / serve` 传输层。
+- `tests/test_core.py`：原 `TestWeb` 改为从 `backend.dashboard` 导入；新增 `TestPresenters`（2）、`TestTasks`（2）、`TestWeb.test_signal_presentation_consistent_between_report_and_dashboard`（1），共 19 个用例。
+- 文档与记忆：`docs/ARCHITECTURE_REVIEW.md` 追加复查记录并关闭 AR-20261224-1/2；同步 `ARCHITECTURE.md`、`API.md`、`DATABASE.md`、`DECISIONS.md`（新增 D011）、`ROADMAP.md`、`README.md` 与 `project-memory/` 四件套。
+- 提交历史（本轮）：`bca5291`（代码与测试）→ 本 memory/文档同步提交（见 `git log -1`）；上一轮 v0.6 为 `29430cc → e473e3a → e744448 → e9d6632 → 1561771`。
+
+### v0.6 已完成（背景，保留备查）
+
+- 目录迁移：`fundmon/` → `backend/`（入口 `python -m backend`）；`fundmon/web/index.html` → `frontend/index.html`。旧 `fundmon/` 与 `backend/web/` 目录已不存在。
 - 同步修改：`scripts/daily.bat`、`scripts/start_dashboard.bat`、`tests/test_core.py` import、`pyproject.toml`、`README.md`。
-- 删除 `docs/DESIGN.md`，拆分为 `PRODUCT / ARCHITECTURE / DATABASE / API / DECISIONS / ROADMAP` 六份，并新增 `ARCHITECTURE_REVIEW.md`。
-- 写入根目录 `AGENTS.md`（用户提供的第 1–10 节规范 + 附录文档地图）。
-- 建立 `project-memory/` 四件套（本文件所在目录）。
-- 完成首次基线架构审查：2 项 P1、3 项 P2 已登记。
-- 提交历史（本轮）：`29430cc`（代码/脚本/README/测试重构）→ `e473e3a`（AGENTS + docs）→ 本 memory 文件提交（见 `git log -1`）。
+- 删除 `docs/DESIGN.md`，拆分为 `PRODUCT / ARCHITECTURE / DATABASE / API / DECISIONS / ROADMAP` 六份，并新增 `ARCHITECTURE_REVIEW.md`；写入根目录 `AGENTS.md`；建立 `project-memory/` 四件套；完成首次基线架构审查（2 项 P1、3 项 P2）。
 
 ## 4. 已验证（2026-12-24 全部通过）
 
-- `python -m unittest discover -s tests`：14 个用例全部通过（离线）。
-- `python -m backend status`：33 只持仓 / 43,398 条净值 / 63 个指数 / 13 条信号；总市值、成本、盈亏与重构前一致。
-- `python -m backend dashboard`：成功重新生成 `reports/dashboard.html`。
-- `python -m backend serve --no-open` + `shot.py` 无头浏览器：实时模式 `live=true`、`/api/overview` 33 只 / 2 平台、`/api/nav` 30 个点、非法任务 400；页面 consoleErrors 0、平台筛选 6 行、KPI 正常；验证后进程已停止，8765 端口空闲。
-- `cmd /c scripts\daily.bat`：退出码 0；33/33 净值、63 指数、0 条新信号（幂等）、日报与看板刷新成功。
+- `python -m unittest discover -s tests -v`：19 个用例全部通过（离线，约 2–4 秒），覆盖展示 helper、任务编排（mock 网络/推送）、report/dashboard 同信号文案一致性。
+- `python -m backend check` / `report` / `dashboard`：正常（规则检查 0 新信号、日报与静态看板刷新）。
+- `python -m backend serve --no-open` + `shot.py`：`/api/overview` ok=true、live=true、33 只 / 13 条信号；未知任务 400；页面 `consoleErrors: 0`、平台筛选 33 / 27 / 6、持仓表 33 行；验证后进程已停止，8765 端口空闲。
+- 数据基线保持不变：33 只持仓 / 43,398 条净值 / 63 个指数 / 13 条信号；v0.6 时 `cmd /c scripts\daily.bat` 实跑退出码 0（33/33 净值、63 指数、0 新信号），本轮未重新联网抓取。
 
 > 踩坑：迁移时把旧 `__pycache__/*.cpython-314.pyc` 一起带进了 `backend/`，加上 13:50 遗留的旧 `python -m fundmon serve` 进程占着 8765，第一次实时接口报 `Holding.__init__() got an unexpected keyword argument 'platform'`。已清理 pycache 并杀掉残留进程；以后遇到 "旧字段缺失" 类怪错，先查是否旧进程/旧字节码，并清理 `__pycache__`。
 
 ## 5. 下一步建议（按优先级）
 
-1. **v0.7 技术债**（详见 `TASKS.md` P1）：
-   - AR-20261224-1：抽共享信号展示 helper，消除 `report.py` / `web.py` 的文案分叉；
-   - AR-20261224-2：收敛任务流水线到共享模块，去掉 `cli.cmd_daily` 与 `web.run_task` 双实现；
-   - AR-20261224-3：补 config/db/notify/fetch 异常/CLI 的离线单测。
-3. **向用户确认**（不要擅自改用户配置）：
+1. **P2 技术债**（详见 `TASKS.md`）：
+   - AR-20261224-3：补 config/db/notify/fetch 异常/CLI 的离线单测；
+   - AR-20261224-4：`frontend/index.html` 1,073 行，超 ~1,500 行再评估拆分；
+   - 评估轻量分层自检脚本（`docs/ARCHITECTURE.md` vs 实际 import）。
+2. **向用户确认**（不要擅自改用户配置）：
    - `category_targets` 是否调整（合并天天基金后债券/卫星超配、宽基/黄金低配）；
    - 在途持仓确认份额后的配置更新；
    - 公开仓库是否要改为 private。
-4. 之后按 `ROADMAP.md`：v0.8 交易流水导入 → v0.9 回测与自建分位 → v0.10 预算分配器/报表增强。
+3. 之后按 `ROADMAP.md`：v0.8 交易流水导入 → v0.9 回测与自建分位 → v0.10 预算分配器/报表增强。
 
 ## 6. 关键路径与运行方式
 

@@ -10,15 +10,7 @@
 
 ## P1 · 技术债与架构改进（优先）
 
-- [ ] **AR-20261224-1 信号展示逻辑去重**（来源：`docs/ARCHITECTURE_REVIEW.md`）
-  - 现状：`backend/report.py` 与 `backend/web.py` 各自拼接信号动作标签与对象名称；`take_profit_t1` 已出现两套文案（`分批止盈（第 1 档）` vs `分批止盈 · 第1档`）。
-  - 目标：抽出共享展示 helper（动作 label、信号 object），report 与 web 共用；补一致性测试。
-  - 触发条件：下一次新增/修改规则类型或信号展示时优先处理；也可单独作为 v0.7 首个任务。
-
-- [ ] **AR-20261224-2 任务流水线收敛**
-  - 现状：`backend/cli.py`（`cmd_update/check/report/daily`）与 `backend/web.py`（`run_task`）各写了一遍每日流水线与消息拼装；`write_dashboard_static` 刷新逻辑重复。
-  - 目标：抽取 `backend/tasks.py`（或等价模块）统一编排并返回结构化结果；CLI 与 Web 只负责展示/响应。
-  - 触发条件：下一次修改 `run_task` 或 `daily` 流程时优先处理。
+（当前无未关闭 P1；AR-20261224-1 / AR-20261224-2 已于 2026-12-24 完成，见下方“已完成”。）
 
 ## P2 · 测试与质量
 
@@ -56,6 +48,8 @@
 
 ## 已完成（最近，供追溯）
 
+- [x] **AR-20261224-1 信号展示逻辑去重**（P1，2026-12-24，提交 `bca5291`）：新增 `backend/presenters.py`（`rule_name/action_label/signal_object`）；`report.py`、`dashboard.py`、`notify.py` 共用，删除 `web.py` 与 `report.py` 的重复映射/分支；`TestPresenters` + report/dashboard 一致性测试通过。
+- [x] **AR-20261224-2 任务流水线收敛**（P1，2026-12-24，提交 `bca5291`）：新增 `backend/tasks.py`（`run_update/run_check/run_report/run_daily/run_task`）；原 `web.py` 看板组装/渲染/静态快照拆入 `backend/dashboard.py`，`web.py` 只留 HTTP 传输；CLI 与 Web 共用流水线；`TestTasks` 2 个用例通过。
 - [x] v0.6 工程架构与协作文档体系（`29430cc` 重构 + `e473e3a` 文档 + 本记忆文件提交）
 - [x] 基线架构审查并记录 5 项发现（`docs/ARCHITECTURE_REVIEW.md`）
 - [x] 同步天天基金持仓、多平台与在途金额支持（v0.5，`351263b` / `4a896f0` / `20ec928`）
