@@ -1,0 +1,199 @@
+# ⚠ 示例配置：把本文件复制为 config/funds.yaml 后，填入你自己的份额（shares）与净投入成本（cost）
+# config/funds.yaml 已被 .gitignore 忽略，不会把你的真实持仓推到 GitHub。
+# 基金哨兵 · 持仓与目标配置
+# 数据口径：份额 / 成本来自支付宝《基金资产证明》《基金交易明细》（净值截至 2026-12-22，交易截至 2026-12-23）
+# cost = 累计净投入（累计买入 − 累计卖出 − 现金分红），盈亏 = 市值 − cost
+# tracked_index 用于关联蛋卷指数估值；index_proxy: true 表示用相近指数代理，仅作参考
+as_of: "2026-12-22"
+
+category_labels:
+  bond: 债券
+  a_core: A股宽基
+  a_satellite: A股卫星
+  overseas: 海外QDII
+  gold: 黄金
+
+# 目标比例（对应 2026-12 方案：债 40 / A股 28 / 海外 22 / 黄金 10）
+category_targets:
+  bond: 0.40
+  a_core: 0.20
+  a_satellite: 0.08
+  overseas: 0.22
+  gold: 0.10
+
+holdings:
+  # bond
+  - code: "014086"
+    name: "兴全恒悦180天持有期债券A"
+    category: bond
+    shares: 0
+    cost: 0.00
+    tracked_index: null
+  - code: "014087"
+    name: "兴全恒悦180天持有期债券C"
+    category: bond
+    shares: 0
+    cost: 0.00
+    tracked_index: null
+  - code: "007740"
+    name: "天弘信益债券A"
+    category: bond
+    shares: 0
+    cost: 0.00
+    tracked_index: null
+  # a_core
+  - code: "007339"
+    name: "易方达沪深300ETF联接C"
+    category: a_core
+    shares: 0
+    cost: 0.00
+    tracked_index: "SH000300"
+  - code: "015868"
+    name: "国泰海通中证1000指数增强C"
+    category: a_core
+    shares: 0
+    cost: 0.00
+    tracked_index: "SH000852"
+  - code: "013304"
+    name: "易方达科创创业50联接A"
+    category: a_core
+    shares: 0
+    cost: 0.00
+    tracked_index: "SZ399006"
+    index_proxy: true
+  # a_satellite
+  - code: "001629"
+    name: "天弘中证计算机主题ETF联接A"
+    category: a_satellite
+    shares: 0
+    cost: 0.00
+    tracked_index: "SH000993"
+    index_proxy: true
+  - code: "017175"
+    name: "天弘国证绿色电力ETF联接C"
+    category: a_satellite
+    shares: 0
+    cost: 0.00
+    tracked_index: null
+  - code: "001553"
+    name: "天弘中证证券保险指数C"
+    category: a_satellite
+    shares: 0
+    cost: 0.00
+    tracked_index: "SZ399975"
+    index_proxy: true
+  - code: "008976"
+    name: "富国中证消费50ETF联接C"
+    category: a_satellite
+    shares: 0
+    cost: 0.00
+    tracked_index: "SH000932"
+    index_proxy: true
+  - code: "006241"
+    name: "国联医疗健康精选混合C"
+    category: a_satellite
+    shares: 0
+    cost: 0.00
+    tracked_index: "SZ399989"
+    index_proxy: true
+  - code: "023918"
+    name: "华夏国证自由现金流ETF联接C"
+    category: a_satellite
+    shares: 0
+    cost: 0.00
+    tracked_index: null
+  - code: "022720"
+    name: "广发港股通央企红利ETF联接C"
+    category: a_satellite
+    shares: 0
+    cost: 0.00
+    tracked_index: "SH000922"
+    index_proxy: true
+  - code: "018957"
+    name: "中航机遇领航混合C"
+    category: a_satellite
+    shares: 0
+    cost: 0.00
+    tracked_index: null
+  - code: "021180"
+    name: "易方达产业机遇混合C"
+    category: a_satellite
+    shares: 0
+    cost: 0.00
+    tracked_index: null
+  - code: "024203"
+    name: "永赢制造升级智选混合C"
+    category: a_satellite
+    shares: 0
+    cost: 0.00
+    tracked_index: null
+  - code: "025547"
+    name: "财通周期优选混合C"
+    category: a_satellite
+    shares: 0
+    cost: 0.00
+    tracked_index: null
+  - code: "009707"
+    name: "工银瑞信新兴制造混合A"
+    category: a_satellite
+    shares: 0
+    cost: 0.00
+    tracked_index: null
+  - code: "002910"
+    name: "易方达供给改革灵活配置混合"
+    category: a_satellite
+    shares: 0
+    cost: 0.00
+    tracked_index: null
+  # overseas
+  - code: "118001"
+    name: "易方达亚洲精选股票（QDII）A"
+    category: overseas
+    shares: 0
+    cost: 0.00
+    tracked_index: null
+  - code: "012922"
+    name: "易方达全球成长精选混合（QDII）C"
+    category: overseas
+    shares: 0
+    cost: 0.00
+    tracked_index: null
+  - code: "017641"
+    name: "摩根标普500指数（QDII）A"
+    category: overseas
+    shares: 0
+    cost: 0.00
+    tracked_index: "SP500"
+  - code: "013309"
+    name: "易方达恒生科技ETF联接（QDII）C"
+    category: overseas
+    shares: 0
+    cost: 0.00
+    tracked_index: "HKHSTECH"
+  - code: "019172"
+    name: "摩根纳斯达克100指数（QDII）A"
+    category: overseas
+    shares: 0
+    cost: 0.00
+    tracked_index: "NDX"
+  - code: "016452"
+    name: "南方纳斯达克100指数（QDII）A"
+    category: overseas
+    shares: 0
+    cost: 0.00
+    tracked_index: "NDX"
+  # gold
+  - code: "022653"
+    name: "华安黄金ETF联接I"
+    category: gold
+    shares: 0
+    cost: 0.00
+    tracked_index: null
+  - code: "008987"
+    name: "广发上海金ETF联接C"
+    category: gold
+    shares: 0
+    cost: 0.00
+    tracked_index: null
+# 只关注估值、不持有的指数（可选）
+watch_indices: []
