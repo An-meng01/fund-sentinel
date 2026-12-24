@@ -458,7 +458,7 @@ def _evaluate_trigger(
     distance = None
     if threshold is not None and nav > 0:
         distance = round(threshold / nav - 1.0, 6)
-    return {
+    out = {
         "idx": idx,
         "side": side,
         "kind": kind,
@@ -477,6 +477,8 @@ def _evaluate_trigger(
         "budget_limited": budget_limited,
         "budget_blocked": budget_blocked,
     }
+    out["plan_text"] = _trigger_plan_text(out)
+    return out
 
 
 def _evaluate_triggers(spec: dict, db: Database, code: str, nav: float | None, market_value: float, remaining_budget: float) -> list[dict]:
@@ -485,6 +487,81 @@ def _evaluate_triggers(spec: dict, db: Database, code: str, nav: float | None, m
         return []
     units = _unit_series(db, code)
     return [_evaluate_trigger(t, i, units, nav, market_value, remaining_budget) for i, t in enumerate(raw)]
+
+
+def _distance_phrase(distance: float | None) -> str:
+    """把阈值相对现价的距离转成“还需上涨/下跌 x%”的口语化表述。"""
+    if distance is None:
+        return ""
+    if abs(distance) < 1e-6:
+        return "已到参考位"
+    direction = "还需上涨" if distance > 0 else "还需下跌"
+    return f"{direction} {abs(distance):.2%}"
+
+
+def _trigger_plan_text(t: dict) -> str:
+    """把单条触发条件写成可执行的“什么价位/条件 → 买卖多少钱”。"""
+    side = t.get("side")
+    kind = t.get("kind")
+    threshold = t.get("threshold_nav")
+    cur = t.get("current_nav")
+    raw_amount = float(t.get("raw_amount_yuan") or 0.0)
+    amount = float(t.get("amount_yuan") or 0.0)
+    dist = _distance_phrase(t.get("distance_pct"))
+    if kind == "ma_above":
+        cond = f"连续{t.get('days') or 3}日站上MA{t.get('ma')}"
+        if threshold is not None:
+            cond += f"（当前 {threshold:.4f}" + (f"，{dist}" if dist else "") + "）"
+    elif threshold is not None:
+        if kind == "nav_below":
+            cond = f"净值回落到 {threshold:.4f}" + (f"（{dist}）" if dist else "")
+        else:
+            cond = f"净值涨到 {threshold:.4f}" + (f"（{dist}）" if dist else "")
+    else:
+        cond = str(t.get("label") or kind or "")
+    if side == "sell":
+        if raw_amount > 0:
+            action_txt = f"卖出约 {raw_amount:,.2f} 元"
+        elif t.get("ratio"):
+            action_txt = f"卖出约 {float(t['ratio']):.0%} 仓位（约 {amount:,.2f} 元）"
+        else:
+            action_txt = "按计划减仓"
+    elif t.get("budget_blocked"):
+        action_txt = f"计划买入 {raw_amount:,.2f} 元（当前仓位/预算不足，暂不可执行）"
+    elif t.get("budget_limited"):
+        action_txt = f"买入 {amount:,.2f} 元（受剩余预算限制，原计划 {raw_amount:,.2f} 元）"
+    else:
+        action_txt = f"买入约 {raw_amount:,.2f} 元" if raw_amount > 0 else "按计划买入"
+    return f"{cond} → {action_txt}"
+
+
+def _wait_plan_reason(
+    triggers: list[dict],
+    custom_strategy: str,
+    buy_rule: str,
+    sell_rule: str,
+    over_cap: bool,
+    group_weight: float,
+    max_weight: float,
+    over_cap_amount: float,
+    budget_remaining: float,
+    budget_basis: str,
+) -> str:
+    if triggers:
+        lead = "未触发买卖条件。单只基金计划：" + "；".join(_trigger_plan_text(t) for t in triggers) + "。"
+    elif custom_strategy:
+        lead = f"未触发具体触发条件；策略方案：{custom_strategy}。"
+    else:
+        parts = [x for x in (buy_rule, sell_rule) if x]
+        lead = ("未触发买卖条件。计划：" + "；".join(parts) + "。") if parts else "未触发买卖条件。"
+    if over_cap:
+        lead += (
+            f" 当前合并仓位 {group_weight:.2%} 高于计划上限 {max_weight:.2%}"
+            f"（约超出 {over_cap_amount:,.2f} 元），不追加；按上述卖出条件在反弹中分批减至上限内，不在低位机械卖出。"
+        )
+    elif budget_basis == "cost" and budget_remaining > 0:
+        lead += f" 策略预算剩余 {budget_remaining:,.0f} 元。"
+    return lead
 
 
 def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = None) -> list[dict]:
@@ -576,6 +653,24 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
         hit_buy = next((t for t in triggers_out if t["side"] == "buy" and t["triggered"] and t["amount_yuan"] > 0 and not t["budget_blocked"]), None)
         over_cap = group_weight > max_weight + 1e-9 and total > 0 and (role == "active" or spec.get("max_weight") is not None)
         over_cap_amount = round(max(0.0, (group_weight - max_weight) * total), 2)
+        position_alert = None
+        if over_cap:
+            position_alert = {
+                "over_cap": True,
+                "max_weight": max_weight,
+                "group_weight": round(group_weight, 6),
+                "excess_weight": round(group_weight - max_weight, 6),
+                "trim_amount_yuan": over_cap_amount,
+                "text": (
+                    f"当前合并仓位 {group_weight:.2%} 高于计划上限 {max_weight:.2%}"
+                    f"（超出 {group_weight - max_weight:.2%}，约 {over_cap_amount:,.2f} 元）。"
+                    + (
+                        "这是仓位约束提醒，不等于立即卖出指令；按买卖计划执行，不在低位机械砍仓。"
+                        if role == "active"
+                        else "这是仓位约束提醒；具体减仓动作以本基金当前策略/网格档位为准。"
+                    )
+                ),
+            }
         custom_plan = bool(triggers_out or custom_strategy or spec.get("buy_rule") or spec.get("sell_rule") or spec.get("exit_rule"))
 
         if role == "dca_limited":
@@ -617,35 +712,42 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
                 reason = f"当前仅 {weight:.2%}（约 {mk:,.2f} 元），属于迷你仓；三个月内补到 ≥1% 或合并/退出。"
             detail = custom_strategy or "迷你仓不新增资金。"
         elif role == "active":
-            if over_cap:
-                action_kind, action = "sell", "超上限减仓"
-                amount = over_cap_amount
-                reason = f"同基金合并占比 {group_weight:.1%} 超过策略上限 {max_weight:.0%}；按上限减约 {amount:,.2f} 元（占总资产 {amount / total:.2%}），不是清仓。"
-            elif hit_sell is not None:
+            # 单只基金策略优先：先执行它自己的买卖触发；超过 max_weight 只做仓位提醒，
+            # 不在下跌中机械市价砍仓（组合层 position_cap 规则仍会单独发出风险信号）。
+            if hit_sell is not None:
                 action_kind, action, amount = "sell", f"策略卖出：{hit_sell['label']}", float(hit_sell["amount_yuan"])
-                reason = f"触发「{hit_sell['label']}」（参考位 {hit_sell['threshold_nav']}）；卖出约 {amount:,.2f} 元（占总资产 {amount / total:.2%}）。"
+                reason = f"触发「{hit_sell['label']}」（参考动作：{_trigger_plan_text(hit_sell)}）；卖出约 {amount:,.2f} 元（占总资产 {amount / total:.2%}）。"
             elif hit_buy is not None:
                 action_kind, action, amount = "buy", f"策略买入：{hit_buy['label']}", float(hit_buy["amount_yuan"])
                 reason = (
-                    f"触发「{hit_buy['label']}」（参考位 {hit_buy['threshold_nav']}）；买入 {amount:,.2f} 元"
+                    f"触发「{hit_buy['label']}」（参考动作：{_trigger_plan_text(hit_buy)}）；买入 {amount:,.2f} 元"
                     f"（占总资产 {amount / total:.2%}，剩余预算 {budget_remaining:,.2f} 元）。"
                 )
-            elif dd_250 is not None and dd_250 <= -0.25:
+            elif dd_250 is not None and dd_250 <= -0.25 and not custom_plan:
                 action_kind, action = "review", "复核逻辑"
-                reason = f"距近 250 日高点 {dd_250:+.1%}：主动基金不做网格、不自动补仓；未触发自定义买卖条件，先复核经理/风格/重仓逻辑，再决定去留。"
+                reason = f"距近 250 日高点 {dd_250:+.1%}：主动基金不做网格、不自动补仓；未配置自定义买卖计划，先复核经理/风格/重仓逻辑，再决定去留。"
             elif custom_plan:
-                action_kind, action = "hold", "等待策略触发"
-                reason = f"未触发自定义买卖条件；策略预算 {strategy_budget:,.0f} 元，已占用 {budget_used:,.0f} 元，剩余可投 {budget_remaining:,.0f} 元。"
+                action_kind, action = "hold", "按计划等待触发"
+                reason = _wait_plan_reason(
+                    triggers_out, custom_strategy, buy_rule, sell_rule,
+                    over_cap, group_weight, max_weight, over_cap_amount, budget_remaining, budget_basis,
+                )
+            elif over_cap:
+                action_kind, action = "hold", "持有观察（高于上限）"
+                reason = (
+                    f"当前合并仓位 {group_weight:.2%} 高于计划上限 {max_weight:.2%}（约超出 {over_cap_amount:,.2f} 元）；"
+                    "未配置具体卖出触发，不机械市价减仓，建议设定反弹减仓位或调整上限。"
+                )
             else:
                 action_kind, action = "hold", "季度复核"
                 reason = "主动基金无指数估值可锚定，不网格、不盲目抄底；季度检查相对同类、经理变更与风格漂移，连续 2 季跑输或逻辑破坏→退出。"
-            detail = f"风险上限 {max_weight:.0%}；不按 PE/PB 套估值；剩余预算 {budget_remaining:,.0f} 元。"
+            detail = f"计划上限 {max_weight:.2%}；不按 PE/PB 套估值；剩余预算 {budget_remaining:,.0f} 元。"
         else:
             # core_value / grid / gold：有预算走慢网格；无预算时评估自定义触发或保留估值定投
             if over_cap and role in ("core_value", "grid", "gold"):
                 action_kind, action = "sell", "超上限减仓"
                 amount = over_cap_amount
-                reason = f"同基金合并占比 {group_weight:.1%} 超过策略上限 {max_weight:.0%}；按上限减约 {amount:,.2f} 元（占总资产 {amount / total:.2%}），不是清仓。"
+                reason = f"同基金合并占比 {group_weight:.2%} 超过策略上限 {max_weight:.2%}；按上限减约 {amount:,.2f} 元（占总资产 {amount / total:.2%}），不是清仓。"
             elif grid_budget > 0 and nav is not None:
                 state = load_grid_state(db, cfg, h, anchor_ref)
                 a = state.get("anchor")
@@ -744,11 +846,11 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
                 if capped < 1.0:
                     action_kind, action, amount = "hold", "接近仓位上限，暂不买入", 0.0
                     reason = (
-                        f"策略买入条件已触发，但同基金合并仓位 {group_weight:.1%} 已接近/达到上限 {max_weight:.0%}，"
+                        f"策略买入条件已触发，但同基金合并仓位 {group_weight:.2%} 已接近/达到上限 {max_weight:.2%}，"
                         "本次不建议新增；条件保留，待仓位回落后再评估。"
                     )
                 else:
-                    reason += f" 受仓位上限约束，本次金额由 {amount:,.2f} 元调整为 {capped:,.2f} 元（合并上限 {max_weight:.0%}）。"
+                    reason += f" 受仓位上限约束，本次金额由 {amount:,.2f} 元调整为 {capped:,.2f} 元（合并上限 {max_weight:.2%}）。"
                     amount = capped
 
         what_if = None
@@ -802,6 +904,7 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
                 "thesis": thesis,
                 "indicators": indicators,
                 "triggers": triggers_out,
+                "position_alert": position_alert,
                 "strategy_budget_yuan": strategy_budget,
                 "budget_used_yuan": budget_used,
                 "budget_remaining_yuan": budget_remaining,

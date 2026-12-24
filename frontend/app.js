@@ -804,13 +804,25 @@
 
   function strategyRuleRows(s) {
     return [
-      ['基金画像', s.profile],
-      ['持仓/行业逻辑', s.thesis],
-      ['观察指标', (s.indicators || []).join('；')],
-      ['买入/加仓', s.buy_rule],
-      ['止盈/减仓', s.sell_rule],
+      ['买入/加仓计划', s.buy_rule],
+      ['止盈/减仓计划', s.sell_rule],
       ['退出规则', s.exit_rule],
+      ['观察指标', (s.indicators || []).join('；')],
+      ['持仓/行业逻辑', s.thesis],
+      ['基金画像', s.profile],
     ].filter(([, v]) => v && String(v).trim());
+  }
+
+  function strategyPositionAlertHtml(s, longText) {
+    const a = s && s.position_alert;
+    if (!a || !a.over_cap) return '';
+    if (longText) {
+      const tail = s.role === 'active'
+        ? '上限只是仓位约束；具体买卖按下面的计划条件和触发价执行，不在低位机械砍仓。'
+        : '上限只是仓位约束；具体减仓动作以本基金当前策略或网格档位为准。';
+      return `<div class="fd-cap-alert"><b>仓位提醒</b>${esc(a.text)}<span>${tail}</span></div>`;
+    }
+    return `<div class="strat-cap-alert"><b>仓位提醒：</b>${esc(a.text)}</div>`;
   }
 
   function strategyWhatIfHtml(s) {
@@ -840,9 +852,10 @@
     if (!(s.triggers || []).length) return '';
     return `<div class="strat-levels">${s.triggers.map((t) => {
       const ref = t.threshold_nav != null ? ` · ${Number(t.threshold_nav).toFixed(4)}` : '';
-      const amtTxt = t.amount_yuan > 0 ? ` · ${fmtMoney(t.amount_yuan)}元` : '';
+      const amtTxt = t.amount_yuan > 0 ? ` · ${fmtMoney(t.amount_yuan)}元` : (t.raw_amount_yuan > 0 ? ` · 计划${fmtMoney(t.raw_amount_yuan)}元` : '');
       const extra = (t.budget_limited ? ' · 受剩余预算限制' : '') + (t.budget_blocked ? ' · 预算已满' : '');
-      return `<span class="grid-lv ${t.side === 'sell' ? 'sell' : ''} ${t.triggered ? 'hit' : ''}">${t.side === 'buy' ? '买' : '卖'} ${esc(t.label || '')}${ref}${amtTxt}<small>${esc(t.status || '')}${extra}</small></span>`;
+      const title = t.plan_text || ((t.side === 'buy' ? '买 ' : '卖 ') + (t.label || '') + ref + amtTxt + (t.status || '') + extra);
+      return `<span class="grid-lv ${t.side === 'sell' ? 'sell' : ''} ${t.triggered ? 'hit' : ''}" title="${esc(t.plan_text || '')}">${esc(title)}${t.status ? `<small>${esc(t.status)}${extra}</small>` : ''}</span>`;
     }).join('')}</div>`;
   }
 
@@ -896,6 +909,7 @@
         </div>
         <div class="strat-meta">${esc(s.strategy_name)}</div>
         <div class="strat-reason">${esc(s.reason || '')}</div>
+        ${strategyPositionAlertHtml(s)}
         ${strategyTriggerHtml(s)}
         ${strategyLevelsHtml(s)}
         ${strategyWhatIfHtml(s)}
@@ -934,25 +948,47 @@
     return `<div class="fd-kpi"><div class="l">${esc(label)}</div><div class="v ${cls || ''}">${value}</div><div class="s">${sub || '&nbsp;'}</div></div>`;
   }
 
+  function fundTriggerRowMeta(t) {
+    const cur = t.current_nav != null ? Number(t.current_nav).toFixed(4) : '—';
+    const ref = t.threshold_nav != null ? Number(t.threshold_nav).toFixed(4) : '—';
+    const dist = t.distance_pct != null ? fmtPct(t.distance_pct, true) : '—';
+    const refLabel = t.kind === 'ma_above' ? `当前 MA${t.ma}` : '目标净值';
+    return `当前净值 <b>${cur}</b> · ${refLabel} <b>${ref}</b> · 较现价 <b>${dist}</b>`;
+  }
+
   function fundTriggerListHtml(s) {
     if (!(s.triggers || []).length) return '';
     const rows = s.triggers.map((t) => {
-      const kindTxt = t.kind === 'ma_above' ? `MA${t.ma} 上方连续 ${t.days} 日` : (t.kind === 'nav_below' ? '净值跌破' : '净值站上');
+      const isSell = t.side === 'sell';
       const ref = t.threshold_nav != null ? Number(t.threshold_nav).toFixed(4) : '—';
-      const cur = t.current_nav != null ? `当前净值 ${Number(t.current_nav).toFixed(4)}` : '';
-      const dist = t.distance_pct != null ? `距参考位 ${fmtPct(t.distance_pct, true)}` : '';
-      const amt = t.amount_yuan > 0
-        ? `${fmtMoney(t.amount_yuan)} 元`
-        : (t.raw_amount_yuan > 0 ? `计划 ${fmtMoney(t.raw_amount_yuan)} 元` : '观察');
-      const limit = t.budget_blocked ? '预算已满' : (t.budget_limited ? '受剩余预算限制' : '');
-      const meta = [kindTxt, `参考位 <b>${ref}</b>`, cur, dist, limit].filter(Boolean).join(' · ');
-      return `<div class="fd-trigger ${t.triggered ? 'hit' : ''}">
-        <div class="side ${t.side === 'sell' ? 'sell' : ''}">${t.side === 'buy' ? '买入' : '卖出'}</div>
-        <div><div class="what">${esc(t.label || kindTxt)}</div><div class="meta">${meta}</div></div>
-        <div class="right">${amt}<div class="st">${esc(t.status || '')}</div></div>
+      const raw = Number(t.raw_amount_yuan || 0), amt = Number(t.amount_yuan || 0);
+      let cond = '';
+      if (t.kind === 'ma_above') cond = `连续 ${t.days || 3} 日站上 <b>MA${t.ma}</b>（当前 ${ref}）`;
+      else if (t.kind === 'nav_below') cond = `净值回落到 <b>${ref}</b>`;
+      else cond = `净值涨到 <b>${ref}</b>`;
+      let act = '';
+      if (isSell) {
+        act = raw > 0 ? `卖出约 <b>${fmtMoney(raw)} 元</b>` : '按计划减仓';
+      } else if (t.budget_blocked) {
+        act = `计划买入 <b>${fmtMoney(raw)} 元</b><em class="fd-blocked">当前仓位/预算不足，暂不可执行</em>`;
+      } else if (t.budget_limited) {
+        act = `买入 <b>${fmtMoney(amt)} 元</b><em class="fd-blocked">受剩余预算限制（原计划 ${fmtMoney(raw)} 元）</em>`;
+      } else {
+        act = `买入约 <b>${fmtMoney(amt)} 元</b>`;
+      }
+      const bigAmt = isSell ? raw : (t.budget_blocked ? raw : amt);
+      const amtSub = isSell ? '计划卖出' : (t.budget_blocked ? '计划买入 · 暂不可执行' : (t.budget_limited ? '当前可执行' : '计划买入'));
+      return `<div class="fd-trigger ${t.triggered ? 'hit' : ''} ${t.budget_blocked ? 'blocked' : ''}">
+        <div class="side ${isSell ? 'sell' : ''}">${isSell ? '卖出' : '买入'}</div>
+        <div class="fd-trigger-main">
+          <div class="what">${esc(t.label || (isSell ? '减仓触发' : '买入触发'))}</div>
+          <div class="fd-trigger-plan">${cond}<span class="arrow">→</span>${act}</div>
+          <div class="meta">${fundTriggerRowMeta(t)}</div>
+        </div>
+        <div class="right">${bigAmt > 0 ? `${fmtMoney(bigAmt)} 元` : '观察'}<div class="st">${esc(t.status || '')}${amtSub ? ` · ${esc(amtSub)}` : ''}</div></div>
       </div>`;
     }).join('');
-    return `<div class="fd-section-title">自定义触发条件 <small class="muted">（${s.triggers.length} 条）</small></div><div class="fd-trigger-list">${rows}</div>`;
+    return `<div class="fd-section-title">什么时候买 / 什么时候卖 <small class="muted">（按当前净值算出的触发价与金额）</small></div><div class="fd-trigger-list">${rows}</div>`;
   }
 
   function renderFundDetail(d) {
@@ -1044,12 +1080,13 @@
       ? `<div class="fd-section-title">${s.anchor ? '网格锚点与复核' : '策略说明'}</div>${strategyAnchorHtml(s)}`
       : '';
     const strategyCard = s ? `<div class="fd-card">
-      <h3><span class="dot"></span>投资策略 <small>${esc(s.strategy_name || '')}</small></h3>
-      <div class="fd-reason"><b>当前动作：${esc(s.action)}</b>${s.amount_yuan > 0 ? ` · ${fmtMoney(s.amount_yuan)} 元（${fmtPct(s.amount_pct)}）` : ''}<br>${esc(s.reason || '')}</div>
+      <h3><span class="dot"></span>单只基金投资规划 <small>${esc(s.strategy_name || '')}</small></h3>
+      ${strategyPositionAlertHtml(s, true)}
+      <div class="fd-reason"><b>当前判断：${esc(s.action)}</b>${s.amount_yuan > 0 ? ` · ${fmtMoney(s.amount_yuan)} 元（${fmtPct(s.amount_pct)}）` : ''}<br>${esc(s.reason || '')}</div>
       ${strategyWhatIfHtml(s)}
+      ${fundTriggerListHtml(s)}
       ${rulesHtml}
       ${valuationHtml}
-      ${fundTriggerListHtml(s)}
       ${gridLevelsHtml}
       ${anchorHtml}
     </div>` : `<div class="fd-card"><h3><span class="dot"></span>投资策略</h3><div class="fd-rel-empty">该基金暂无逐只策略建议，请先检查策略配置。</div></div>`;
@@ -1086,7 +1123,7 @@
     </div>`;
 
     const sparkHtml = `<div class="fd-card">
-      <h3><span class="dot"></span>净值走势 <small>近 250 个交易日 · 天天基金</small></h3>
+      <h3><span class="dot"></span>净值走势与均线 <small>近 250 个交易日 · MA20 / MA60 · 天天基金</small></h3>
       <div class="fd-spark-wrap" id="fundSparkWrap"><div class="fd-spark-empty">正在加载净值走势…</div></div>
       <div class="fd-spark-tools"><button class="btn" type="button" data-fd-overview="${esc(code || '')}">在总览查看完整走势</button></div>
     </div>`;
@@ -1120,57 +1157,122 @@
         <div class="fd-col">${infoHtml}${holdHtml}${relatedHtml}</div>
       </div>
     </div>`;
-    loadFundSparkline(code);
+    loadFundSparkline(code, s ? (s.triggers || []) : []);
   }
 
-  function loadFundSparkline(code) {
+  function movingAverage(values, window) {
+    const out = [];
+    let sum = 0;
+    for (let i = 0; i < values.length; i++) {
+      sum += values[i];
+      if (i >= window) sum -= values[i - window];
+      out.push(i >= window - 1 ? sum / window : null);
+    }
+    return out;
+  }
+
+  function loadFundSparkline(code, triggers) {
     const reqId = ++state.fundNavReq;
     const draw = (series) => {
       if (reqId !== state.fundNavReq || state.fundCode !== code) return;
       const wrap = $('#fundSparkWrap');
       if (!wrap) return;
-      const clean = (series || []).filter((p) => p && p.u != null && isFinite(Number(p.u)));
-      if (clean.length < 2) {
+      const all = (series || []).filter((p) => p && p.u != null && isFinite(Number(p.u)));
+      if (all.length < 2) {
         wrap.innerHTML = '<div class="fd-spark-empty">暂无足够净值数据</div>';
         return;
       }
-      const vals = clean.map((p) => Number(p.u));
+      // 均线要在完整历史上计算，再截取最近 250 个交易日，避免前 60 天 MA60 整段缺失
+      const allVals = all.map((p) => Number(p.u));
+      const allMa20 = movingAverage(allVals, 20);
+      const allMa60 = movingAverage(allVals, 60);
+      const start = Math.max(0, all.length - 250);
+      const clean = all.slice(start);
+      const vals = allVals.slice(start);
+      const ma20 = allMa20.slice(start);
+      const ma60 = allMa60.slice(start);
       const first = vals[0], last = vals[vals.length - 1];
-      const hi = Math.max(...vals), lo = Math.min(...vals);
-      const span = hi - lo || Math.abs(hi) * 0.01 || 1;
-      const yMin = lo - span * 0.08, yMax = hi + span * 0.08;
-      const W = 640, H = 132, px = 6, py = 10;
-      const points = clean.map((p, i) => {
-        const x = px + (i * (W - 2 * px)) / (clean.length - 1);
-        const y = H - py - ((Number(p.u) - yMin) / (yMax - yMin)) * (H - 2 * py);
-        return [x, y];
+      const activeTriggers = (triggers || []).filter((t) => t && t.threshold_nav != null && isFinite(Number(t.threshold_nav)));
+      const rawHi = Math.max(...vals), rawLo = Math.min(...vals);
+      const rawSpan = rawHi - rawLo || Math.abs(rawHi) * 0.01 || 1;
+      const extra = [];
+      ma20.concat(ma60).forEach((v) => { if (v != null) extra.push(v); });
+      activeTriggers.forEach((t) => {
+        const tv = Number(t.threshold_nav);
+        // 过远的触发价不拉大坐标轴，但仍会显示在下方图例里
+        if (tv >= rawLo - rawSpan * 0.5 && tv <= rawHi + rawSpan * 0.5) extra.push(tv);
       });
-      const line = points.map((q, i) => `${i ? 'L' : 'M'}${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(' ');
+      const hi = extra.length ? Math.max(rawHi, ...extra) : rawHi;
+      const lo = extra.length ? Math.min(rawLo, ...extra) : rawLo;
+      const span = hi - lo || Math.abs(hi) * 0.01 || 1;
+      const yMin = lo - span * 0.07, yMax = hi + span * 0.07;
+      const W = 640, H = 164, px = 6, py = 10;
+      const xAt = (i) => px + (i * (W - 2 * px)) / Math.max(1, clean.length - 1);
+      const yAt = (v) => H - py - ((v - yMin) / (yMax - yMin)) * (H - 2 * py);
+      const pathFor = (arr) => {
+        let d = '', pen = false;
+        arr.forEach((v, i) => {
+          if (v == null || !isFinite(v)) { pen = false; return; }
+          d += `${pen ? 'L' : 'M'}${xAt(i).toFixed(1)},${yAt(v).toFixed(1)} `;
+          pen = true;
+        });
+        return d.trim();
+      };
+      const points = vals.map((v, i) => [xAt(i), yAt(v)]);
+      const line = pathFor(vals);
+      const line20 = pathFor(ma20);
+      const line60 = pathFor(ma60);
       const lastPt = points[points.length - 1];
       const area = `${line} L${lastPt[0].toFixed(1)},${H} L${points[0][0].toFixed(1)},${H} Z`;
+      const ma20Last = [...ma20].reverse().find((v) => v != null);
+      const ma60Last = [...ma60].reverse().find((v) => v != null);
+      const triggerLines = activeTriggers.map((t) => {
+        const tv = Number(t.threshold_nav);
+        if (tv < yMin || tv > yMax) return '';
+        const y = yAt(tv).toFixed(1);
+        return `<line x1="${px}" x2="${W - px}" y1="${y}" y2="${y}" class="fd-trigger-line ${t.side === 'sell' ? 'sell' : 'buy'}" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"></line>`;
+      }).join('');
       const ret = first ? last / first - 1 : null;
-      const dd = hi ? last / hi - 1 : null;
+      const dd = rawHi ? last / rawHi - 1 : null;
+      const maLegend = [
+        `<span><i style="background:var(--accent)"></i>净值 <b>${last.toFixed(4)}</b></span>`,
+        ma20Last != null ? `<span><i style="background:var(--gold)"></i>MA20 <b>${ma20Last.toFixed(4)}</b><em class="${clsUpDown(ma20Last / last - 1)}">现价距MA20 ${fmtPct(ma20Last / last - 1, true)}</em></span>` : '',
+        ma60Last != null ? `<span><i style="background:var(--violet)"></i>MA60 <b>${ma60Last.toFixed(4)}</b><em class="${clsUpDown(ma60Last / last - 1)}">现价距MA60 ${fmtPct(ma60Last / last - 1, true)}</em></span>` : '',
+      ].filter(Boolean).join('');
+      const levelLegend = activeTriggers.length
+        ? `<div class="fd-chart-legend fd-level-legend">${activeTriggers.map((t) => {
+            const tv = Number(t.threshold_nav).toFixed(4);
+            const dist = t.distance_pct != null ? `（较现价 ${fmtPct(t.distance_pct, true)}）` : '';
+            const amt = Number(t.raw_amount_yuan || t.amount_yuan || 0);
+            return `<span><i class="dash ${t.side === 'sell' ? 'sell' : 'buy'}"></i>${t.side === 'sell' ? '卖出' : '买入'}线 <b>${tv}</b>${dist}${amt > 0 ? ` · ${fmtMoney(amt)} 元` : ''}</span>`;
+          }).join('')}</div>`
+        : '';
       wrap.innerHTML = `
-        <svg class="fd-spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(code)} 近250个交易日净值走势">
+        <div class="fd-chart-legend">${maLegend}</div>
+        <svg class="fd-spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(code)} 近250个交易日净值、MA20、MA60与触发价走势">
           <path d="${area}" fill="var(--accent-soft)"></path>
-          <path d="${line}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"></path>
+          ${triggerLines}
+          <path d="${line20}" fill="none" stroke="var(--gold)" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"></path>
+          <path d="${line60}" fill="none" stroke="var(--violet)" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"></path>
+          <path d="${line}" fill="none" stroke="var(--accent)" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"></path>
           <circle cx="${lastPt[0].toFixed(1)}" cy="${lastPt[1].toFixed(1)}" r="3.2" fill="var(--accent)"></circle>
         </svg>
+        ${levelLegend}
         <div class="fd-spark-stats">
           <div class="fd-spark-stat"><div class="l">区间涨跌</div><div class="v ${clsUpDown(ret)}">${fmtPct(ret, true)}</div></div>
-          <div class="fd-spark-stat"><div class="l">区间最高</div><div class="v">${hi.toFixed(4)}</div></div>
-          <div class="fd-spark-stat"><div class="l">区间最低</div><div class="v">${lo.toFixed(4)}</div></div>
+          <div class="fd-spark-stat"><div class="l">区间最高</div><div class="v">${rawHi.toFixed(4)}</div></div>
+          <div class="fd-spark-stat"><div class="l">区间最低</div><div class="v">${rawLo.toFixed(4)}</div></div>
           <div class="fd-spark-stat"><div class="l">距区间高点</div><div class="v ${clsUpDown(dd)}">${fmtPct(dd, true)}</div></div>
         </div>`;
     };
     if (IS_LIVE) {
-      fetch('/api/nav?code=' + encodeURIComponent(code) + '&days=250')
+      fetch('/api/nav?code=' + encodeURIComponent(code) + '&days=320')
         .then((r) => r.json())
         .then((res) => draw(res && res.ok ? (res.series || []) : []))
         .catch(() => draw([]));
     } else {
       const all = (state.data && state.data.nav_series && state.data.nav_series[code]) || [];
-      draw(all.slice(-250));
+      draw(all);
     }
   }
 

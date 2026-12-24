@@ -324,7 +324,9 @@ class TestStrategyWhatIf(unittest.TestCase):
             "anchor_date": "2026-12-23",
             "funds": {
                 "BND": {"role": "bond"},
-                "ACT": {"role": "active", "max_weight": 0.5, "budget_yuan": 1000},
+                "ACT": {"role": "active", "max_weight": 0.5, "budget_yuan": 1000,
+                        "triggers": [{"side": "sell", "kind": "nav_above", "nav": 0.95,
+                                      "amount_yuan": 100, "label": "反弹减仓100"}]},
             },
         }
         db, cfg = self._env(holdings, strategy)
@@ -332,6 +334,8 @@ class TestStrategyWhatIf(unittest.TestCase):
         act = {s["code"]: s for s in build_strategies(db, cfg, snap, today=snap["date"])}["ACT"]
         self.assertEqual(act["action_kind"], "sell")
         self.assertAlmostEqual(act["amount_yuan"], 100.0, places=2)
+        self.assertTrue(act["position_alert"]["over_cap"])
+        self.assertAlmostEqual(act["position_alert"]["trim_amount_yuan"], 100.0, places=2)
         wi = act["what_if"]
         self.assertTrue(wi["actionable"])
         self.assertAlmostEqual(wi["weight_before"], 0.6, places=4)
@@ -339,6 +343,39 @@ class TestStrategyWhatIf(unittest.TestCase):
         self.assertAlmostEqual(wi["budget_remaining_before"], 400.0, places=2)
         self.assertAlmostEqual(wi["budget_remaining_after"], 500.0, places=2)
         self.assertFalse(wi["will_exceed_cap"])
+
+    def test_overcap_active_follows_plan_instead_of_mechanical_sell(self):
+        holdings = [
+            {"code": "ACT", "name": "主动优选C", "category": "a_satellite", "shares": 600, "cost": 600},
+            {"code": "BND", "name": "债基A", "category": "bond", "shares": 400, "cost": 400},
+        ]
+        strategy = {
+            "anchor_date": "2026-12-23",
+            "funds": {
+                "BND": {"role": "bond"},
+                "ACT": {"role": "active", "max_weight": 0.5, "budget_yuan": 1000,
+                        "buy_rule": "站上MA60并站稳5日后再考虑",
+                        "sell_rule": "反弹到1.10先减100元",
+                        "triggers": [{"side": "sell", "kind": "nav_above", "nav": 1.10,
+                                      "amount_yuan": 100, "label": "反弹1.10减100"}]},
+            },
+        }
+        db, cfg = self._env(holdings, strategy)
+        snap = portfolio_snapshot(db, cfg)
+        act = {s["code"]: s for s in build_strategies(db, cfg, snap, today=snap["date"])}["ACT"]
+        # 超过 max_weight 只做仓位提醒，不覆盖单只基金自己的买卖计划
+        self.assertEqual(act["action_kind"], "hold")
+        self.assertEqual(act["action"], "按计划等待触发")
+        self.assertEqual(act["amount_yuan"], 0.0)
+        self.assertIn("单只基金计划", act["reason"])
+        self.assertIn("1.1000", act["reason"])
+        self.assertIn("低位机械卖出", act["reason"])
+        alert = act["position_alert"]
+        self.assertTrue(alert["over_cap"])
+        self.assertAlmostEqual(alert["trim_amount_yuan"], 100.0, places=2)
+        self.assertIn("不等于立即卖出指令", alert["text"])
+        self.assertIn("还需上涨 10.00%", act["triggers"][0]["plan_text"])
+        self.assertIn("卖出约 100.00 元", act["triggers"][0]["plan_text"])
 
 
 class TestGridCap(unittest.TestCase):

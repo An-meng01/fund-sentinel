@@ -28,6 +28,13 @@ class TestFundDetailShell(unittest.TestCase):
             "'#/fund/'",
             "'/api/nav?code='",
             "查看基金详情",
+            "单只基金投资规划",
+            "fd-trigger-plan",
+            "fd-cap-alert",
+            "position_alert",
+            "function movingAverage",
+            "fd-trigger-line",
+            "什么时候买 / 什么时候卖",
         ):
             self.assertIn(marker, html, marker)
         self.assertNotIn("__STYLE__", html)
@@ -93,6 +100,10 @@ class TestFundDetailData(unittest.TestCase):
         self.assertIn("what_if", strat)
         self.assertEqual(len(strat["triggers"]), 1)
         self.assertEqual(strat["triggers"][0]["status"], "等待回落")
+        plan = strat["triggers"][0]["plan_text"]
+        self.assertIn("净值回落到 0.9500", plan)
+        self.assertIn("还需下跌 5.00%", plan)
+        self.assertIn("买入约 100.00 元", plan)
 
 
 if __name__ == "__main__":
