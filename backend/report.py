@@ -6,21 +6,8 @@ from pathlib import Path
 
 from .calc import portfolio_snapshot, valuation_tier
 from .config import Config
+from .presenters import action_label, rule_name, signal_object
 from .radar import EVA_LABELS, build_radar, radar_table
-
-RULE_NAMES = {
-    "valuation_dca": "估值定投倍数",
-    "take_profit": "止盈阶梯",
-    "rebalance": "大类再平衡",
-    "drawdown_buy": "回撤加仓",
-    "position_cap": "单只仓位上限",
-}
-ACTION_LABELS = {
-    "rebalance_buy": "买入/补仓",
-    "rebalance_sell": "减仓/停止加仓",
-    "drawdown_buy": "回撤加仓",
-    "position_cap": "仓位上限",
-}
 
 
 def _fmt_money(v: float | None) -> str:
@@ -91,20 +78,9 @@ def build_report(db, cfg: Config, date: str | None = None) -> tuple[str, str]:
         w("| 规则 | 对象 | 动作 | 提示 |")
         w("|---|---|---|---|")
         for s in signals:
-            rname = RULE_NAMES.get(s["rule_id"], s["rule_id"])
-            act = ACTION_LABELS.get(s["action"], s["action"])
-            if s["action"].startswith("dca_"):
-                act = f"定投 {s['action'][4:]}"
-            elif s["action"].startswith("take_profit"):
-                act = f"分批止盈（第 {s['action'][-1]} 档）"
-            obj = s["fund_code"]
-            for p in snap["positions"]:
-                if p.holding.code == obj:
-                    obj = f"{p.holding.name}（{obj}）"
-                    break
-            if obj.startswith("cat:"):
-                cat = obj[4:]
-                obj = snap["by_category"].get(cat, {}).get("label", cat)
+            rname = rule_name(s["rule_id"])
+            act = action_label(s["action"])
+            obj = signal_object(s["fund_code"], snap)
             msg = str(s["message"]).replace("|", "｜")
             w(f"| {rname} | {obj} | {act} | {msg} |")
     w("")

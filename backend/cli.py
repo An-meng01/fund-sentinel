@@ -10,24 +10,24 @@
   serve    启动本地 Web 看板（默认 http://127.0.0.1:8765/ 并自动打开浏览器）
   dashboard 生成离线静态看板 reports/dashboard.html（双击可看）
   status   查看数据库与配置概况
+
+本模块只负责参数解析、日志初始化和控制台输出；任务流水线在 tasks.py，
+看板数据/渲染在 dashboard.py，HTTP 服务在 web.py。
 """
 from __future__ import annotations
 
 import argparse
 import logging
 import sys
-import time
 from datetime import datetime
 
 from . import __version__
 from .calc import portfolio_snapshot
 from .config import load_config
 from .db import Database
-from .fetch import fetch_index_eva, fetch_nav_history
 from .notify import push as do_push
 from .radar import build_radar, radar_table
-from .report import build_report, write_report
-from .rules import run_rules
+from .tasks import run_check, run_daily, run_report, run_update
 
 
 def _setup_logging(cfg) -> None:
@@ -40,54 +40,6 @@ def _setup_logging(cfg) -> None:
             logging.StreamHandler(sys.stdout),
         ],
     )
-
-
-# --------------------------------------------------------------------------- #
-def cmd_update(db: Database, cfg) -> dict:
-    fcfg = cfg.settings["fetch"]
-    ua = fcfg["user_agent"]
-    timeout = float(fcfg.get("timeout_sec", 15))
-    retry = int(fcfg.get("retry", 2))
-    sleep = float(fcfg.get("sleep_sec", 0.6))
-    ok_funds, fail_funds = [], []
-    nav_rows_total = 0
-    for i, h in enumerate(cfg.holdings):
-        try:
-            name, rows = fetch_nav_history(h.code, ua, timeout=timeout, retry=retry)
-            nav_rows_total += db.upsert_nav([(h.code, d, unit, acc, pct) for d, unit, acc, pct in rows])
-            ok_funds.append(h.code)
-            logging.getLogger("update").info("净值 %s %s：%d 条，最新 %s", h.code, name or h.name, len(rows), rows[-1][0] if rows else "-")
-        except Exception as exc:  # noqa: BLE001
-            fail_funds.append((h.code, str(exc)))
-            logging.getLogger("update").warning("净值 %s 抓取失败：%s", h.code, exc)
-        if i < len(cfg.holdings) - 1:
-            time.sleep(sleep)
-    eva_count, eva_err = 0, None
-    try:
-        evas = fetch_index_eva(ua, timeout=timeout, retry=retry)
-        eva_count = db.upsert_index_eva(evas)
-        logging.getLogger("update").info("指数估值快照：%d 个指数（日期 %s）", eva_count, evas[0]["date"] if evas else "-")
-    except Exception as exc:  # noqa: BLE001
-        eva_err = str(exc)
-        logging.getLogger("update").warning("指数估值抓取失败：%s", exc)
-    run_date = datetime.now().strftime("%Y-%m-%d")
-    status = "ok" if not fail_funds else ("partial" if ok_funds else "failed")
-    db.log_run("update", run_date, status, f"nav_ok={len(ok_funds)} nav_fail={len(fail_funds)} eva={eva_count} eva_err={eva_err}")
-    return {"ok_funds": ok_funds, "fail_funds": fail_funds, "nav_rows": nav_rows_total, "eva_count": eva_count, "eva_err": eva_err}
-
-
-def cmd_check(db: Database, cfg, date: str | None = None) -> tuple[str, list[dict]]:
-    snap = portfolio_snapshot(db, cfg)
-    today = date or snap["date"] or datetime.now().strftime("%Y-%m-%d")
-    created = run_rules(db, cfg, today)
-    new = [s for s in created if s["created"]]
-    db.log_run("check", datetime.now().strftime("%Y-%m-%d"), "ok", f"date={today} fired={len(new)} scanned={len(created)}")
-    return today, created
-
-
-def cmd_report(db: Database, cfg, date: str | None = None):
-    path = write_report(db, cfg, date=date)
-    return path
 
 
 def cmd_radar(db: Database, cfg, top: int | None = None, low: bool = False) -> str:
@@ -112,33 +64,6 @@ def cmd_status(db: Database, cfg) -> str:
         f"推送：enabled={cfg.settings['notify'].get('enabled')} webhook={'已填' if cfg.settings['notify'].get('webhook') else '未填'}",
     ]
     return "\n".join(lines)
-
-
-# --------------------------------------------------------------------------- #
-def cmd_daily(db: Database, cfg) -> int:
-    log = logging.getLogger("daily")
-    log.info("===== daily 开始 =====")
-    u = cmd_update(db, cfg)
-    log.info("update 完成：净值成功 %d 只，失败 %d 只，估值 %d 个指数", len(u["ok_funds"]), len(u["fail_funds"]), u["eva_count"])
-    today, created = cmd_check(db, cfg)
-    new = [s for s in created if s["created"]]
-    log.info("check 完成（%s）：触发 %d 条新信号 / 扫描 %d 条", today, len(new), len(created))
-    for s in new:
-        log.info("  [%s] %s %s", s["rule_id"], s["fund_code"], s["action"])
-    path = cmd_report(db, cfg)
-    log.info("report 已生成：%s", path)
-    try:
-        from .web import write_dashboard_static
-
-        dpath = write_dashboard_static(db, cfg)
-        log.info("dashboard 静态快照已生成：%s", dpath)
-    except Exception as exc:  # noqa: BLE001
-        log.warning("dashboard 快照生成失败：%s", exc)
-    status, detail = do_push(db, cfg, today)
-    log.info("push：%s（%s）", status, detail)
-    db.log_run("daily", datetime.now().strftime("%Y-%m-%d"), "ok" if not u["fail_funds"] else "partial", f"signals={len(new)} report={path.name} push={status}")
-    log.info("===== daily 结束 =====")
-    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -173,20 +98,19 @@ def main(argv: list[str] | None = None) -> int:
     with Database(cfg.db_path) as db:
         cmd = args.cmd
         if cmd == "update":
-            u = cmd_update(db, cfg)
+            u = run_update(db, cfg)
             print(f"净值：成功 {len(u['ok_funds'])} 只，失败 {len(u['fail_funds'])} 只，写入/更新 {u['nav_rows']} 条；估值快照：{u['eva_count']} 个指数" + (f"（失败：{u['eva_err']}）" if u["eva_err"] else ""))
             for code, err in u["fail_funds"]:
                 print(f"  ✗ {code}: {err}")
             return 0 if u["ok_funds"] or u["eva_count"] else 1
         if cmd == "check":
-            today, created = cmd_check(db, cfg, date=args.date)
-            new = [s for s in created if s["created"]]
-            print(f"规则检查完成（信号日期 {today}）：新信号 {len(new)} 条（扫描触发 {len(created)} 条）")
-            for s in new:
+            r = run_check(db, cfg, date=args.date)
+            print(f"规则检查完成（信号日期 {r['date']}）：新信号 {len(r['new'])} 条（扫描触发 {len(r['created'])} 条）")
+            for s in r["new"]:
                 print(f"  · [{s['rule_id']}] {s['fund_code']} {s['action']}\n    {s['message']}")
             return 0
         if cmd == "report":
-            path = cmd_report(db, cfg, date=args.date)
+            path = run_report(db, cfg, date=args.date)
             print(f"报告已生成：{path}")
             return 0
         if cmd == "radar":
@@ -197,7 +121,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"推送结果：{status}（{detail}）")
             return 0 if status in ("sent", "skipped") else 1
         if cmd == "daily":
-            return cmd_daily(db, cfg)
+            run_daily(db, cfg)
+            return 0
         if cmd == "serve":
             from .web import serve
 
@@ -208,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             return 0
         if cmd == "dashboard":
-            from .web import write_dashboard_static
+            from .dashboard import write_dashboard_static
 
             path = write_dashboard_static(db, cfg)
             print(f"静态看板已生成：{path}")

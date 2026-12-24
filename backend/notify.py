@@ -6,14 +6,7 @@ import urllib.request
 from datetime import datetime
 
 from .config import Config
-
-RULE_NAMES = {
-    "valuation_dca": "估值定投倍数",
-    "take_profit": "止盈阶梯",
-    "rebalance": "大类再平衡",
-    "drawdown_buy": "回撤加仓",
-    "position_cap": "单只仓位上限",
-}
+from .presenters import rule_name
 
 
 def build_text(db, cfg: Config, date: str) -> str:
@@ -23,7 +16,7 @@ def build_text(db, cfg: Config, date: str) -> str:
         return head + "\n今日无规则触发，按原计划执行。\n（仅为规则化提示，不构成投资建议）"
     lines = [head]
     for i, s in enumerate(signals, 1):
-        rname = RULE_NAMES.get(s["rule_id"], s["rule_id"])
+        rname = rule_name(s["rule_id"])
         lines.append(f"{i}. [{rname}] {s['message']}")
     lines.append("（仅为规则化提示，不构成投资建议）")
     return "\n".join(lines)

@@ -321,7 +321,7 @@ class TestRules(unittest.TestCase):
         for needle in ["平台分布", "支付宝 100.00 元（1 只", "天天基金 160.00 元（2 只", "其中在途金额", "70.00 元", "天天基金（在途 50.00）", "| 平台 |"]:
             self.assertIn(needle, md)
 
-        from backend.web import build_dashboard_data
+        from backend.dashboard import build_dashboard_data
 
         data = build_dashboard_data(db, cfg, include_nav=False)
         self.assertEqual(data["total"]["in_transit"], 70.0)
@@ -330,6 +330,36 @@ class TestRules(unittest.TestCase):
         self.assertEqual(t2["platform"], "tiantian")
         self.assertEqual(t2["platform_label"], "天天基金")
         self.assertEqual(t2["in_transit"], 50.0)
+
+
+class TestPresenters(unittest.TestCase):
+    def test_rule_and_action_labels(self):
+        from backend.presenters import action_label, rule_name
+
+        self.assertEqual(rule_name("valuation_dca"), "估值定投倍数")
+        self.assertEqual(rule_name("unknown_rule"), "unknown_rule")
+        self.assertEqual(action_label("dca_1.5x"), "定投 1.5x")
+        self.assertEqual(action_label("take_profit_t1"), "分批止盈（第 1 档）")
+        self.assertEqual(action_label("take_profit_t2"), "分批止盈（第 2 档）")
+        self.assertEqual(action_label("rebalance_buy"), "买入/补仓")
+        self.assertEqual(action_label("rebalance_sell"), "减仓/停止加仓")
+        self.assertEqual(action_label("drawdown_buy"), "回撤加仓")
+        self.assertEqual(action_label("position_cap"), "仓位上限")
+        self.assertEqual(action_label("custom_action"), "custom_action")
+
+    def test_signal_object_for_fund_and_category(self):
+        from types import SimpleNamespace
+
+        from backend.presenters import signal_object
+
+        snap = {
+            "positions": [SimpleNamespace(holding=SimpleNamespace(code="000001", name="宽基C"))],
+            "by_category": {"bond": {"label": "债券"}},
+        }
+        self.assertEqual(signal_object("000001", snap), "宽基C（000001）")
+        self.assertEqual(signal_object("cat:bond", snap), "债券（大类）")
+        self.assertEqual(signal_object("cat:unknown", snap), "unknown（大类）")
+        self.assertEqual(signal_object("999999", snap), "999999")
 
 
 class TestWeb(unittest.TestCase):
@@ -355,7 +385,7 @@ class TestWeb(unittest.TestCase):
 
     def test_dashboard_data_and_static_html(self):
         from backend.config import load_config
-        from backend.web import BOOT_TOKEN, INDEX_FILE, build_dashboard_data, render_dashboard, write_dashboard_static
+        from backend.dashboard import BOOT_TOKEN, INDEX_FILE, build_dashboard_data, render_dashboard, write_dashboard_static
 
         self.assertTrue(INDEX_FILE.exists(), "前端 index.html 应随包存在")
         cfg = load_config(self.tmp)
@@ -384,6 +414,25 @@ class TestWeb(unittest.TestCase):
 
         live_html = render_dashboard({"live": True})
         self.assertIn('"live":true', live_html.replace(" ", ""))
+
+    def test_signal_presentation_consistent_between_report_and_dashboard(self):
+        from backend.config import load_config
+        from backend.dashboard import build_dashboard_data
+        from backend.report import build_report
+
+        self.db.add_signal("2026-12-23", "take_profit", "000001", "take_profit_t1", "测试止盈提示")
+        cfg = load_config(self.tmp)
+        data = build_dashboard_data(self.db, cfg, include_nav=False)
+        by_action = {s["action"]: s for s in data["signals"]}
+        self.assertEqual(by_action["take_profit_t1"]["action_label"], "分批止盈（第 1 档）")
+        self.assertEqual(by_action["take_profit_t1"]["rule_name"], "止盈阶梯")
+        self.assertEqual(by_action["take_profit_t1"]["object"], "宽基C（000001）")
+        self.assertEqual(by_action["dca_1.5x"]["action_label"], "定投 1.5x")
+        self.assertEqual(by_action["dca_1.5x"]["object"], "宽基C（000001）")
+
+        _, md = build_report(self.db, cfg, date="2026-12-23")
+        self.assertIn("| 止盈阶梯 | 宽基C（000001） | 分批止盈（第 1 档） | 测试止盈提示 |", md)
+        self.assertIn("| 估值定投倍数 | 宽基C（000001） | 定投 1.5x |", md)
 
     def test_http_endpoints(self):
         import json
@@ -441,6 +490,53 @@ class TestWeb(unittest.TestCase):
             httpd.shutdown()
             httpd.server_close()
             th.join(timeout=5)
+
+
+class TestTasks(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        holdings = [{"code": "000001", "name": "宽基C", "category": "a_core", "shares": 100, "cost": 100, "tracked_index": "SH000300"}]
+        self.db = make_env(self.tmp, holdings, [default_dca_rule([{"index": "SH000300", "fund": "000001"}])], targets={"a_core": 1.0})
+        self.db.upsert_nav([("000001", "2026-12-23", 1.2, 1.2, 0.02)])
+
+    def tearDown(self):
+        close_dbs()
+        self._tmp.cleanup()
+
+    def test_unknown_task(self):
+        from backend.tasks import run_task
+
+        self.assertEqual(run_task("bogus", self.tmp), {"ok": False, "message": "未知任务：bogus"})
+
+    def test_daily_task_uses_shared_pipeline_and_logs(self):
+        from unittest.mock import patch
+
+        from backend import tasks
+
+        fake_u = {"ok_funds": ["000001"], "fail_funds": [], "nav_rows": 1, "eva_count": 1, "eva_err": None}
+        fake_c = {"date": "2026-12-23", "created": [], "new": []}
+        with (
+            patch.object(tasks, "run_update", return_value=fake_u) as m_update,
+            patch.object(tasks, "run_check", return_value=fake_c) as m_check,
+            patch.object(tasks, "do_push", return_value=("skipped", "test")) as m_push,
+        ):
+            res = tasks.run_task("daily", self.tmp)
+        self.assertTrue(res["ok"])
+        self.assertIn("净值 1/1 只", res["message"])
+        self.assertIn("新信号 0 条", res["message"])
+        self.assertIn("daily-2026-12-23.md", res["message"])
+        self.assertEqual(m_update.call_count, 1)
+        self.assertEqual(m_check.call_count, 1)
+        self.assertEqual(m_push.call_count, 1)
+        self.assertTrue((self.tmp / "reports" / "daily-2026-12-23.md").exists())
+        self.assertTrue((self.tmp / "reports" / "dashboard.html").exists())
+        row = self.db.conn.execute("SELECT status, detail FROM run_log WHERE task='daily'").fetchone()
+        self.assertIsNotNone(row)
+        self.assertEqual(row["status"], "ok")
+        self.assertIn("signals=0", row["detail"])
+        self.assertIn("report=daily-2026-12-23.md", row["detail"])
+        self.assertIn("push=skipped", row["detail"])
 
 
 if __name__ == "__main__":
