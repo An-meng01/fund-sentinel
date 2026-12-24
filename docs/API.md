@@ -2,7 +2,8 @@
 
 > 更新日期：2026-12-24
 > 实现位置：`backend/web.py`（HTTP 传输）、`backend/dashboard.py`（视图数据与静态快照）、`backend/tasks.py`（任务编排）、`backend/cli.py`（命令行）
-> 适用版本：v0.11.0（逐只策略 2.0：新增策略画像/规则文本、预算与仓位上限、`triggers[]` 自定义触发；接口路径不变）
+> 适用版本：v0.12.0（新增 `data_status / analytics` 总览字段、策略 `what_if`、`GET /api/backup` 与 `backup / restore` 命令；既有接口路径不变）
+> 前端源码：`frontend/index.html`（骨架）+ `frontend/styles.css` + `frontend/app.js`，`/` 返回三者内联后的单页 HTML。
 
 ## 1. HTTP 服务
 
@@ -23,7 +24,7 @@
 |---|---|---|
 | GET | `/` 或 `/index.html` | 返回注入 boot 占位符的前端单页 `frontend/index.html`（CSS/JS 内联） |
 | GET | `/favicon.ico` | 204 No Content |
-| GET | `/api/overview` | 看板总览数据（实时组装，含最近 30 笔操作记录 `transactions`） |
+| GET | `/api/overview` | 看板总览数据（实时组装，含最近 30 笔操作记录 `transactions`、数据状态 `data_status`、分析 `analytics`） |
 | GET | `/api/nav?code=<基金代码>&days=<N>` | 单只基金近 N 个交易日净值序列 |
 | GET | `/api/transactions?limit=<N>` | 最近交易流水（默认 30，范围 1~500） |
 | POST | `/api/transactions` | 记录一笔操作，写入账本并自动刷新规则信号、日报与看板 |
@@ -33,6 +34,7 @@
 | PATCH | `/api/dca-plans/<id>` | 修改金额/频率/截止日期/备注，或暂停/恢复（`enabled`） |
 | DELETE | `/api/dca-plans/<id>` | 停用定投计划（软停用，保留历史执行与流水） |
 | POST | `/api/strategy/reset-anchor` | 人工重设某只网格基金的锚点（受下跌/高估值保护，保留历史） |
+| GET | `/api/backup` | 创建并下载备份 zip（SQLite 一致性快照 + 本地配置 + manifest；含个人数据） |
 | POST | `/api/run` | 触发后台任务（`update` / `dca` / `check` / `report` / `daily`） |
 | 其他 | 任意未知路径 | 404 `{"ok": false, "message": "not found"}` |
 
@@ -103,6 +105,10 @@
        "levels": [{"level": 1, "nav": 0.90, "drop_pct": 0.10, "ratio": 0.2, "amount_yuan": 100.0,
                    "amount_pct": 0.01, "status": "等待"}],
        "grid_budget": 500.0, "dca": null, "valuation": null,
+       "what_if": {"actionable": true, "delta_pct": 0.01, "weight_before": 0.02, "weight_after": 0.03,
+                   "group_weight_before": 0.02, "group_weight_after": 0.03, "max_weight": 0.05,
+                   "cap_room_after": 0.02, "budget_remaining_before": 400.0,
+                   "budget_remaining_after": 300.0, "will_exceed_cap": false},
        "category_overweight": false, "category_underweight": false}
     ],
     "strategy_summary": {
@@ -123,12 +129,41 @@
        "auto_confirmed": false, "confirm_nav": null, "confirm_nav_date": null,
        "created_at": "2026-01-02 21:30:00"}
     ],
+    "data_status": {
+      "overall": "ok", "as_of": "2026-01-02",
+      "items": [{"key": "nav", "label": "净值", "value": "2026-01-02", "status": "ok", "detail": "2/2 只新鲜"}],
+      "issues": [{"level": "info", "key": "no_backup", "title": "尚未创建备份", "detail": "……"}]
+    },
+    "analytics": {
+      "as_of": "2026-01-02",
+      "method": {"curve": "……", "annualized": "……", "xirr": "……", "health": "……"},
+      "periods": {
+        "6m": {"available": true, "label": "近6个月", "lookback_days": 183,
+               "cum_return": 0.01, "annualized_return": 0.02, "volatility": 0.10,
+               "max_drawdown": -0.05, "sharpe": 0.1, "calmar": 0.4,
+               "curve": [{"d": "2026-01-02", "v": 1.01}]},
+        "1y": {"available": false, "reason": "历史净值不足，无法计算该窗口", "label": "近1年", "lookback_days": 365, "curve": []},
+        "3y": {"available": false, "reason": "历史净值不足，无法计算该窗口", "label": "近3年", "lookback_days": 1095, "curve": []}
+      },
+      "account": {"total_value": 10000.0, "total_cost": 10500.0, "total_pnl": -500.0, "holding_return": -0.0476,
+                  "realized_pnl": 0.0, "txn_count": 1, "xirr": null, "xirr_reason": "账本记录仅 0 天，不足 30 天不计算年化", "xirr_days": 0},
+      "concentration": {"top1": 0.5, "top5": 1.0, "hhi": 0.5, "effective_n": 2.0, "top": [], "families": [],
+                        "families_duplicated": [], "tiny_count": 0, "tiny_weight": 0.0, "platforms": [], "categories": []},
+      "health": {"overall_score": 92, "tier": "excellent", "tier_label": "优秀", "headline": "……",
+                 "dimensions": [{"key": "allocation", "name": "配置分散", "score": 84, "status": "warning", "summary": "……", "items": []}],
+                 "weights": {"allocation": 0.3, "risk": 0.3, "liquidity": 0.2, "discipline": 0.2},
+                 "flags": [], "observations": [], "disclaimer": "……"},
+      "data_status": {"overall": "ok"},
+      "risk_asset_weight": 0.5
+    },
     "disclaimer": "……"
   }
 }
 ```
 
 字段说明：
+
+注：`data_status / analytics` 上方为节选示例，完整结构分别见 `backend/status.py: build_data_status` 与 `backend/analytics.py: build_analytics`。
 
 | 字段 | 含义 |
 |---|---|
@@ -143,7 +178,9 @@
 | `signals[]` | 当日信号（最新在前，最多 50 条）：规则 ID/中文名、动作码/中文标签、对象（基金 `名称（代码）` 或 `大类名称（大类）`）、完整提示；`rule_name / action_label / object` 由 `backend/presenters.py` 统一生成（`take_profit_tN` → `分批止盈（第 N 档）`） |
 | `dca[]` | `valuation_dca.bindings` 中每个指数对应的定投倍数行；`score` 为 PE/PB 综合分（`pe_pct`、`pb_pct` 的平均，缺一个时用另一个）；无估值时 `score=null, mult=null, label="暂无估值"`；`proxy=true` 表示代理指数 |
 | `dca_plans[]` | 定投计划（含已停用）；`active_from` 为首次自动执行起算日（登记次日与 `start_date` 较晚者；恢复后重置为恢复次日）；`exec_count/invested_amount` 只统计未撤销流水；`last_exec_date` 为最近一次有效执行日（无则为 `null`） |
-| `strategies[]` | 逐只策略建议（按动作优先级 sell→buy→dca→review→pause→hold 排序）：`code/name/category/role/role_label/strategy_name/action_kind/action/amount_yuan/amount_pct/reason/detail/buy_rule/sell_rule/exit_rule/profile/thesis/indicators/triggers/strategy_budget_yuan/budget_used_yuan/budget_remaining_yuan/budget_basis/weight/group_weight/max_weight/vol/drawdown_250/nav/nav_date/anchor/levels/grid_budget/dca/valuation/category_overweight/category_underweight`；`anchor` 为 `{p0, date, step, next_review, history}`（无网格为 `null`）；`levels[]` 每档 `{level, nav, drop_pct, ratio, amount_yuan, amount_pct, status}`（`status` 为中文状态如 等待/已买/已卖）；`dca` 为启用中的定投计划摘要（日投/月投折算与计划数）或无则 `null`；`triggers[]` 每项为自定义条件状态：`idx/side/kind/label/ma/days/nav/threshold_nav/current_nav/distance_pct/triggered/status/ratio/amount_yuan/raw_amount_yuan/budget_limited/budget_blocked`；`budget_basis` 为 `cost`（配置 `budget_yuan`，按持仓成本占用）或 `market_value`（未配置时以 `max_weight × 总资产` 的市值口径） |
+| `strategies[]` | 逐只策略建议（按动作优先级 sell→buy→dca→review→pause→hold 排序）：`code/name/category/role/role_label/strategy_name/action_kind/action/amount_yuan/amount_pct/reason/detail/buy_rule/sell_rule/exit_rule/profile/thesis/indicators/triggers/strategy_budget_yuan/budget_used_yuan/budget_remaining_yuan/budget_basis/weight/group_weight/max_weight/vol/drawdown_250/nav/nav_date/anchor/levels/grid_budget/dca/valuation/what_if/category_overweight/category_underweight`；`anchor` 为 `{p0, date, step, next_review, history}`（无网格为 `null`）；`levels[]` 每档 `{level, nav, drop_pct, ratio, amount_yuan, amount_pct, status}`（`status` 为中文状态如 等待/已买/已卖）；`dca` 为启用中的定投计划摘要（日投/月投折算与计划数）或无则 `null`；`triggers[]` 每项为自定义条件状态：`idx/side/kind/label/ma/days/nav/threshold_nav/current_nav/distance_pct/triggered/status/ratio/amount_yuan/raw_amount_yuan/budget_limited/budget_blocked`；`budget_basis` 为 `cost`（配置 `budget_yuan`，按持仓成本占用）或 `market_value`（未配置时以 `max_weight × 总资产` 的市值口径）；`what_if` 为执行后模拟（`actionable/delta_pct/weight_before/weight_after/group_weight_before/group_weight_after/max_weight/cap_room_after/budget_remaining_before/budget_remaining_after/will_exceed_cap`，总资产为 0 时为 `null`） |
+| `data_status` | 数据状态（v0.12）：`overall`（`ok/warn/stale/empty`）、`as_of`、`items[]`（顶部状态条：`key/label/value/status/detail`）、`issues[]`（`level/error|warn|info`、`key/title/detail`）及净值/估值/任务/待确认/备份明细；与 `analytics.data_status` 同源 |
+| `analytics` | 组合分析（v0.12，纯只读）：`as_of / method / periods{6m,1y,3y} / account / concentration / health / data_status / risk_asset_weight`；`periods.*` 含 `available/reason/start/end/trading_days/calendar_days/cum_return/annualized_return/volatility/max_drawdown/max_drawdown_peak/max_drawdown_trough/sharpe/calmar/best_day/worst_day/curve[{d,v}]/weight_coverage`；`health` 含 `overall_score/tier/tier_label/headline/dimensions[{key,name,score,status,summary,items[{level,title,detail,deduction,key}]}]/weights/flags/observations/disclaimer` |
 | `valuation`（行内） | 估值定投倍数章节/策略的估值信息：`index, index_name, pe_pct, pb_pct, composite`（综合分）, `mult, label`；无对应指数为 `null` |
 | `strategy_summary` | 逐只策略动作计数与建议买入/卖出金额合计（元） |
 | `radar[]` | 全部指数估值按 `pe_pct` 升序（最多 500 条用于前端过滤），`is_tracked` 表示与某只持仓的 `tracked_index` 关联 |
@@ -345,13 +382,22 @@
 - 非网格角色（如 `dca_limited` / `bond` / `active`）或网格预算为 0 的基金返回 `400`；
 - 成功 `200`：`{"ok": true, "message": "...", "anchor": {"code", "old_anchor", "new_anchor", "date", "step"}, "refresh": {...}}`，旧锚点与变更历史保留在 `rule_state.strategy_grid.history`，未平仓档位清空并触发重算。
 
+### 1.13 GET `/api/backup`（v0.12）
+
+创建并下载备份。无请求参数，不需要请求体：
+
+- 成功 `200`：响应体为 zip 二进制，`Content-Type: application/zip`，`Content-Disposition: attachment; filename="fund-sentinel-YYYYMMDD-HHMMSS.zip"`；同时在 `backups/` 下保留同一份 zip。
+- 备份内容：`manifest.json`（格式/版本/app 版本/创建时间/label/文件大小与 sha256/表计数）、`data/fundmon.db`（SQLite 一致性快照）、`config/{funds,strategy,rules,settings}.yaml`（存在则打包）。
+- 失败 `500 {"ok": false, "message": "备份失败：..."}`（如数据库不存在或一致性检查失败）。
+- 备份包含个人持仓与交易数据，不要提交或公开分享；恢复请使用 CLI `python -m backend restore <zip> --yes`。
+
 ## 2. 离线静态快照
 
-`python -m backend dashboard`（或 `daily` / Web 触发任务）会调用 `backend/dashboard.py` 的 `write_dashboard_static`，把 `build_dashboard_data(include_nav=True)` 的结果序列化，替换 `frontend/index.html` 中的 `__BOOT_DATA__`，写入 `reports/dashboard.html`：
+`python -m backend dashboard`（或 `daily` / Web 触发任务）会调用 `backend/dashboard.py` 的 `write_dashboard_static`，把 `build_dashboard_data(include_nav=True)` 的结果序列化，交给 `render_dashboard` 把 `frontend/styles.css`、`frontend/app.js` 内联进 `frontend/index.html` 并替换 `__BOOT_DATA__`，写入 `reports/dashboard.html`：
 
 - 数据中 `live=false`，额外包含 `nav_series`：`{ "<code>": [{"d": date, "u": unit, "p": daily_pct}, ...] }`，每只基金最近 250 条。
-- 静态快照没有后端进程：页面上的任务按钮与「今日操作」交易录入卡片均隐藏（前端依据 `live=false` 判断）；离线时不会调用 API。快照数据中仍包含 `transactions`（最近流水）字段，仅随数据序列化，不在离线页展示写入口。
-- `reports/` 已忽略，不入库。
+- 静态快照没有后端进程：页面上的任务按钮、「今日操作」「定投计划」卡片与分析页「下载备份」按钮均隐藏（前端依据 `live=false` 判断）；离线时不会调用 API。分析页（体检/回溯/集中度/数据状态）仍可查看；快照数据中仍包含 `transactions`（最近流水）字段，仅随数据序列化，不在离线页展示写入口。
+- 输出是单文件 HTML（CSS/JS 已内联），不依赖 `frontend/` 下的独立文件；`reports/` 已忽略，不入库。
 
 ## 3. 命令行接口（CLI）
 
@@ -369,9 +415,11 @@
 | `serve` | `--host`（默认 `127.0.0.1`）、`--port`（默认 8765）、`--no-open` | 启动本地看板服务；端口占用打印中文提示 | 启动失败 1 |
 | `dashboard` | — | 只生成 `reports/dashboard.html` 离线快照 | 0 |
 | `status` | — | 打印版本、数据库大小、持仓/净值/估值/信号数量、总市值盈亏、推送配置 | 0 |
+| `backup` | `--out PATH`（可选，默认 `backups/fund-sentinel-时间戳.zip`） | 创建数据库+配置备份 zip 并打印路径/大小 | 失败 1 |
+| `restore` | `<zip>`、`--yes`（必须显式确认） | 校验备份→自动创建 `pre-restore` 备份→原子恢复数据库与配置 | 缺少 `--yes` 或校验失败 1 |
 
 ## 4. 契约维护约定
 
-- 修改任何 HTTP 字段、状态码、CLI 参数或默认行为时，必须同步更新本文件与 `docs/ARCHITECTURE.md`、`frontend/index.html` 使用方，并补/改 `tests/test_core.py` 中的接口测试。
+- 修改任何 HTTP 字段、状态码、CLI 参数或默认行为时，必须同步更新本文件与 `docs/ARCHITECTURE.md`、`frontend/` 使用方，并补/改 `tests/` 中的接口测试。
 - 前端 `frontend/index.html` 与后端之间只通过上述 JSON 字段和 `__BOOT_DATA__` 通信；新增字段须在此登记，禁止依赖未文档化的隐式结构。
 - API 无版本前缀（本地单机工具）；若未来拆分为独立前后端服务，再引入 `/api/v1` 与鉴权（见 `DECISIONS.md` D004）。

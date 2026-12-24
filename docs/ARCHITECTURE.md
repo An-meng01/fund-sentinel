@@ -1,7 +1,7 @@
 # 技术架构（ARCHITECTURE）
 
-> 当前版本：v0.11.0（逐只策略 2.0：画像/规则文本、自定义触发、预算与仓位上限；大类不再冻结单只策略）
-> 说明：在 v0.10（交易账本、定投、慢网格与顶部多页）基础上，`strategy.py` 扩展逐只策略字段与自定义触发引擎，`rules.py` 移除网格的大类超配阻断
+> 当前版本：v0.12.0（组合分析/体检 + 数据状态 + 备份恢复 + 策略 what-if/仓位上限约束 + 前端源拆分与分析页）
+> 说明：在 v0.11 逐只策略 2.0 基础上，新增 `analytics.py / status.py / backup.py`，`strategy.py` 买入口径加入合并仓位上限与 `what_if`，`rules.py` 网格按逐只 `max_weight` 约束，`dashboard.py` 改为内联 `frontend/` 拆分源文件并注入分析/状态数据
 > 更新日期：2026-12-24
 > 相关文档：`DATABASE.md`、`API.md`、`DECISIONS.md`、`ARCHITECTURE_REVIEW.md`
 
@@ -41,8 +41,8 @@
 **运行形态**
 
 1. **CLI 批处理**：`python -m backend <cmd>`（`scripts/daily.bat` 每日 21:20 调 `daily`）。
-2. **本地 Web 服务**：`python -m backend serve` 启动标准库 `ThreadingHTTPServer`（默认 `127.0.0.1:8765`），内存中按请求组装数据并托管 `frontend/index.html`。
-3. **离线静态快照**：`python -m backend dashboard` 把数据嵌入 `frontend/index.html` 的占位符 `__BOOT_DATA__`，输出 `reports/dashboard.html`，双击可看。
+2. **本地 Web 服务**：`python -m backend serve` 启动标准库 `ThreadingHTTPServer`（默认 `127.0.0.1:8765`），按请求组装数据并把 `frontend/{index.html,styles.css,app.js}` 内联渲染为单页 HTML。
+3. **离线静态快照**：`python -m backend dashboard` 把数据嵌入渲染后单文件 HTML 的 `__BOOT_DATA__` 占位，输出 `reports/dashboard.html`，双击可看。
 
 ## 2. 目录结构
 
@@ -66,7 +66,10 @@ fund_platform/
 │   ├── db.py                     # SQLite 建表与读写（唯一数据访问层）
 │   ├── ledger.py                 # 交易账本：流水校验/重放、有效持仓、最近记录与撤销
 │   ├── dca.py                    # 定投计划：CRUD、交易日判定、到期自动写入在途流水
-│   ├── strategy.py               # 逐只策略：角色、慢网格锚点/三档、风险预算、锚点复核/重设
+│   ├── strategy.py               # 逐只策略：角色、慢网格锚点/三档、风险预算、锚点复核/重设、what-if
+│   ├── analytics.py              # 组合分析：当前持仓回溯曲线、收益风险指标、集中度、账本 XIRR、四维体检
+│   ├── status.py                 # 数据状态：净值/估值新鲜度、任务/报告/待确认/备份状态与问题列表
+│   ├── backup.py                 # 备份与恢复：SQLite 一致性快照 + 配置 zip、manifest 校验、pre-restore
 │   ├── fetch/
 │   │   ├── __init__.py
 │   │   ├── eastmoney.py          # 天天基金 pingzhongdata 抓取与解析
@@ -81,9 +84,12 @@ fund_platform/
 │   ├── tasks.py                  # 任务编排唯一实现（run_update/check/report/daily/run_task/apply_transaction/void_transaction）
 │   └── web.py                    # HTTP 传输层（Handler 与 serve）
 ├── frontend/
-│   └── index.html                # 单页看板（CSS/JS 全部内联，0 外部 URL）
+│   ├── index.html                # 看板骨架（含 /*__STYLE__*/ 与 /*__APP__*/ 占位符、__BOOT_DATA__）
+│   ├── styles.css                # 全部样式（深浅色、多展示页、分析页组件、响应式）
+│   └── app.js                    # 全部原生 JS（hash 路由、渲染、图表、交易/定投/备份交互）
 ├── tests/
-│   └── test_core.py              # 离线单元测试（当前 48 个用例）
+│   ├── test_core.py              # 离线单元测试（核心逻辑 51 个用例）
+│   └── test_v012.py              # v0.12 新增测试（分析/状态/备份/策略 what-if/网格上限 18 个用例）
 ├── scripts/
 │   ├── daily.bat                 # 每日任务入口（python -m backend daily）
 │   ├── start_dashboard.bat       # 双击启动本地看板（python -m backend serve）
@@ -115,16 +121,16 @@ fund_platform/
 | 抓取层 | `backend/fetch/*` | HTTP 请求、解析、字段规范化、重试 | 读写 DB、依赖 config、写业务规则 |
 | 存储层 | `backend/db.py` | 建表、UPSERT、查询、日志/状态存取 | 业务计算、网络 |
 | 配置层 | `backend/config.py` | 合并默认配置、加载三份 YAML、提供路径/持仓/规则访问 | 业务规则、隐式写数据 |
-| 领域层 | `calc.py` `ledger.py` `dca.py` `strategy.py` `rules.py` `radar.py` | 组合快照、交易账本重放与有效持仓、定投计划执行、逐只角色/网格锚点与金额、指标、规则判定、低位排序 | 网络、HTML/Markdown 拼接、依赖 web/cli；`ledger.py/dca.py/strategy.py` 只通过传入的 `Database` 读写，不直接拼 SQL |
-| 展示层 | `presenters.py` `report.py` `notify.py` `dashboard.py` `web.py` | 信号文案、日报/推送、看板数据组装与静态快照、HTTP 服务 | 反向定义领域规则；信号动作文案/对象描述只能经 `presenters.py`；`web.py` 不直接组装视图数据 |
-| 编排层 | `tasks.py` `cli.py` `__main__.py` | 任务流水线、参数解析、控制台输出 | 在参数解析里堆业务；同一流水线在 CLI 与 Web 各复制一份（统一调用 `tasks.py`） |
-| 前端 | `frontend/index.html` | 渲染、交互、图表、格式化 | 复制业务计算、外部 CDN/构建依赖 |
+| 领域层 | `calc.py` `ledger.py` `dca.py` `strategy.py` `rules.py` `radar.py` `analytics.py` `status.py` `backup.py` | 组合快照、交易账本重放与有效持仓、定投计划执行、逐只角色/网格锚点与金额、指标、规则判定、低位排序、组合回溯/体检、数据状态、备份校验恢复 | 网络、HTML/Markdown 拼接、依赖 web/cli；领域模块只通过传入的 `Database` 读取，不直接拼 SQL；`backup.py` 仅负责文件/数据库快照与配置替换 |
+| 展示层 | `presenters.py` `report.py` `notify.py` `dashboard.py` `web.py` | 信号文案、日报/推送、看板数据组装（含 `data_status/analytics`）与静态快照、HTTP 服务 | 反向定义领域规则；信号动作文案/对象描述只能经 `presenters.py`；`web.py` 不直接组装视图数据 |
+| 编排层 | `tasks.py` `cli.py` `__main__.py` | 任务流水线、参数解析（含 backup/restore）、控制台输出 | 在参数解析里堆业务；同一流水线在 CLI 与 Web 各复制一份（统一调用 `tasks.py`） |
+| 前端 | `frontend/index.html` `frontend/styles.css` `frontend/app.js` | 渲染、交互、图表、格式化 | 复制业务计算、外部 CDN/构建依赖；源文件拆分但 `render_dashboard` 输出仍须单文件离线可用 |
 
 **路径解析约定**
 
 - 包内 `ROOT = Path(__file__).resolve().parent.parent`（`backend/config.py`），即仓库根目录 `E:\fund_platform`；CLI `--root` 可覆盖。
 - `Config.path(key)` 把 `settings.yaml` 的 `paths.*` 相对路径解析到 `root` 下（`config/funds.yaml`、`config/rules.yaml`、`data/fundmon.db`、`reports`）；`log_dir` 默认 `logs`。
-- 前端文件固定从仓库根 `frontend/index.html` 读取（`backend/dashboard.py: FRONTEND_DIR / "index.html"`）。
+- 前端文件固定从仓库根 `frontend/` 读取（`backend/dashboard.py: FRONTEND_DIR / {"index.html","styles.css","app.js"}`），渲染时内联为单文件 HTML。
 - 运行时不在仓库根以外写文件；`data/`、`logs/`、`reports/` 已 `.gitignore`。
 
 ## 4. 核心数据流
@@ -144,7 +150,8 @@ fund_platform/
 ### 4.2 Web 看板（`serve`，`backend/web.py` 仅传输层）
 
 - `GET /`：`dashboard.render_dashboard({"live": True})` 返回注入 boot 占位符的前端单页；前端启动后调用 `/api/overview` 获取实时数据。
-- `GET /api/overview`：`dashboard.build_dashboard_data` 组装 `total / platforms / categories / signals / dca / dca_plans / strategies / strategy_summary / positions / radar / transactions / nav_series?`（`include_nav=False`），信号展示字段来自 `presenters.py`，策略由 `strategy.build_strategies` 纯读取计算。
+- `GET /api/overview`：`dashboard.build_dashboard_data` 组装 `total / platforms / categories / signals / dca / dca_plans / strategies / strategy_summary / positions / radar / transactions / data_status / analytics / nav_series?`（`include_nav=False`），信号展示字段来自 `presenters.py`，策略由 `strategy.build_strategies` 纯读取计算，`data_status` 来自 `status.build_data_status`，`analytics` 来自 `analytics.build_analytics`（只读）。
+- `GET /api/backup`（v0.12）：调用 `backup.create_backup(cfg)` 生成 zip（`backups/` 下的新文件），以 `application/zip` + `Content-Disposition: attachment` 返回；失败返回 JSON 错误。
 - `GET /api/nav?code=&days=`：单只持仓基金近 N 个交易日净值序列（校验代码属于持仓，days 限 20~4000）。
 - `GET /api/transactions` / `POST /api/transactions` / `DELETE /api/transactions/<id>`：最近流水、录入操作、撤销操作；写操作经 `tasks.apply_transaction / void_transaction` 串行执行。
 - `GET/POST /api/dca-plans`、`PATCH/DELETE /api/dca-plans/<id>`：定投计划列表、新建、修改/暂停/恢复、软停用；经 `tasks.apply_dca_plan / update_dca_plan / disable_dca_plan` 串行执行并刷新分析。
@@ -165,8 +172,8 @@ fund_platform/
 
 ### 4.3.1 前端多展示页（v0.10）
 
-- 顶部 `.top-shell` 吸顶：品牌栏 + `<nav class="pagetabs">` 五个展示页（总览 / 持仓 / 策略 / 交易 / 定投），采用成熟看板常见的「顶部一级导航 + 当前页高亮下划线 + 数量徽标 + 每页独立 URL」模式（参考 Material Design Tabs / NN/g 标签规范）。
-- 页内 hash 路由：`#/overview`、`#/holdings`、`#/strategy`、`#/trade`、`#/dca`；非法 hash 或离线快照访问交易/定投页会自动回退 `#/overview`；切换时同步 `body[data-page]`、页面标题、`aria-current` 与滚动位置。
+- 顶部 `.top-shell` 吸顶：品牌栏 + `<nav class="pagetabs">` 展示页，v0.10 为五页（总览 / 持仓 / 策略 / 交易 / 定投），v0.12 增加「分析」共六页；采用成熟看板常见的「顶部一级导航 + 当前页高亮下划线 + 数量徽标 + 每页独立 URL」模式（参考 Material Design Tabs / NN/g 标签规范）。
+- 页内 hash 路由：`#/overview`、`#/analysis`、`#/holdings`、`#/strategy`、`#/trade`、`#/dca`；非法 hash 或离线快照访问交易/定投页会自动回退 `#/overview`；切换时同步 `body[data-page]`、页面标题、`aria-current` 与滚动位置。
 - 卡片通过 `data-page` 归属展示页（CSS 按 `body[data-page]` 显隐），保留全部既有 DOM ID 与渲染函数；交易/定投页隐藏侧列占满整行，解决单页卡片堆叠与表格横向拥挤。切回总览时在下一帧重绘净值 canvas，避免隐藏期间 `clientWidth=0` 导致图表尺寸错误；移动端标签栏横向滚动。
 
 ### 4.3.2 技术审计修复（v0.10.1）
@@ -191,9 +198,24 @@ fund_platform/
 - **分角色落地**：`active` 先判断超上限，再判断自定义卖/买触发；未触发时深回撤为“复核逻辑”，有自定义策略为“等待策略触发”，否则季度复核。`grid/core_value/gold` 有网格预算时保留慢网格；自定义卖出不覆盖网格卖出，自定义买入可覆盖持有/估值定投/暂停。`watch` 支持自定义买入触发（补至上限）。`bond` / `dca_limited` 仍不设网格，限购 QDII 只定投。
 - **展示**：策略卡显示策略预算/已用/剩余、触发条件 chip（买/卖、参考位、金额、状态、预算限制），并提供 `<details>` 展示基金画像、持仓逻辑、观察指标、买入/加仓、止盈/减仓、退出规则；日报也输出预算与剩余，并说明自定义触发口径。
 
+### 4.3.4 组合分析、数据状态、备份与前端源拆分（v0.12）
+
+- **借鉴边界**：参考 ZFundPilot 的 XIRR 二分法、最大回撤/波动/集中度、四维体检、数据状态、备份恢复、策略 what-if 与可解释卡片；**不照搬** pandas/numpy 重依赖、AI 自动交易、把短期收益当组合质量分、伪基准与过度评分。全部只用 Python 标准库 + 本地 SQLite。
+- **`analytics.py`**：
+  - `xirr()` 二分法（区间 -0.9999~100%，极端场景候选区间兜底；现金流方向单一/无解返回 `None`）。
+  - `build_concentration(snap)`：按当前持仓单只权重计算 `top1/top5/hhi/effective_n`、碎片仓（<1.5%）；同基金 A/C 通过 `strategy.family_key` 合并并标出 `families_duplicated`；平台分布、大类 vs 目标及 5/25 再平衡带宽观察。
+  - `_period_metrics`：以当前持仓权重每日再平衡模拟回溯，剔除在途现金，覆盖率 ≥80% 起算（避免早期单只基金失真），缺失日沿用前值，`_downsample` 最多 120 点；至少 20 个交易日才出指标；计算区间收益、年化（自然日折算/不足 30 天按交易日）、日收益标准差×√252 波动、最大回撤与峰谷日期、夏普（默认无风险 1.5%）、卡玛。
+  - `build_account_summary`：持仓收益率/浮盈亏/已实现盈亏/流水数；XIRR 仅覆盖账本区间，期初持仓成本计入首笔流水日，记录不足 30 天不硬算并给出原因。
+  - `build_health`：规则化四维体检（配置分散 30% / 波动风险 30% / 流动性 20% / 纪律与数据 20%），每项列扣分依据；目标偏离只进 `observations` 不扣分、不冻结单只策略；输出 `overall_score/tier/tier_label/headline/flags/observations/disclaimer`。
+  - `build_analytics(db, cfg, snap=None, today=None, strategies=None, status=None)` 是分析页唯一入口（纯只读）；`method` 明示模拟曲线不是实际账户历史。
+- **`status.py`**：`build_data_status(db, cfg, snap, today=None)` 汇总净值/估值新鲜度、最近任务、报告/待确认/备份；阈值来自 `settings.analysis.{nav_stale_days,eva_stale_days,task_stale_days,backup_stale_days}`；输出 `overall`（ok/warn/stale/empty）、`items`（顶部状态条 5 项）、`issues`（error/warn/info 问题列表）与明细；备份缺失/过旧只提示不降级整体状态，今日在途不扣分。
+- **`backup.py`**：`create_backup(cfg, output=None, label="auto")` 用 SQLite backup API 做一致性快照并检查 `PRAGMA integrity_check`，连同 `config/{funds,strategy,rules,settings}.yaml` 打包 zip；`manifest.json` 含格式/版本/时间/label/文件 sha256+大小/表计数；`inspect_backup(archive)` 只校验不改动；`restore_backup(archive, cfg, create_safety_backup=True)` 先校验路径穿越/符号链接/体积/清单外文件/校验和/数据库完整性与必要表，验证通过才创建 `pre-restore` 备份并通过同目录临时文件 + `os.replace` 原子替换 DB 与配置（清理 -wal/-shm）。备份含个人数据，`backups/` 与 WAL/SHM 已加入 `.gitignore`。
+- **策略 what-if 与仓位上限（`strategy.py` / `rules.py`）**：策略买入金额若配置了显式 `max_weight`（或主动基金）则受同基金合并剩余空间约束，超出部分按剩余空间削减；空间不足 1 元转为 `hold`“接近仓位上限，暂不买入”，金额归零并保留条件。每只基金输出 `what_if`（`actionable/delta_pct/weight_before|after/group_weight_before|after/max_weight/cap_room_after/budget_remaining_before|after/will_exceed_cap`）。`rule_grid` 逐只 `max_weight` 优先于全局 `position_cap`，部分买入按剩余空间削减并在信号中说明，无剩余空间不写入 `open_levels`、不产生幽灵卖出。
+- **前端源拆分与分析页**：`frontend/index.html` 只保留结构、`/*__STYLE__*/`、`/*__APP__*/` 与 `window.__BOOT__ = __BOOT_DATA__;`；`dashboard.render_dashboard` 读取 `styles.css` 与 `app.js` 内联替换，离线快照仍是单文件。新增分析页四张卡片（组合体检、收益与风险回溯 canvas + 6m/1y/3y 切换 + 悬停、集中度与配置观察、数据状态与备份）、跨页顶部 `#dataStatusBar`、策略卡执行后 `what-if` 行；`IS_LIVE=false` 时隐藏备份下载按钮。图表在切页/切周期/主题变化/窗口 resize 时重绘。
+
 ### 4.4 离线快照（`dashboard` / `daily`）
 
-`dashboard.write_dashboard_static` 调用 `build_dashboard_data(include_nav=True)`，序列化为 JSON 替换 `frontend/index.html` 中的 `__BOOT_DATA__`，生成自包含 `reports/dashboard.html`。离线快照不提供写操作：前端依据 `live=false` 隐藏任务按钮、「今日操作」与「定投计划」卡片及对应顶部标签，且不发请求；若 hash 指向交易/定投页会回退总览。数据中虽携带 `transactions` 字段，仅作快照内容的一部分，不在离线页展示入口。
+`dashboard.write_dashboard_static` 调用 `build_dashboard_data(include_nav=True)`，序列化为 JSON 替换 `render_dashboard` 输出中的 `__BOOT_DATA__`，生成自包含 `reports/dashboard.html`（`render_dashboard` 同时内联 `styles.css` 与 `app.js`）。离线快照不提供写操作：前端依据 `live=false` 隐藏任务按钮、「今日操作」「定投计划」卡片与对应顶部标签，并隐藏分析页「下载备份」按钮，且不发请求；若 hash 指向交易/定投页会回退总览，分析页仍可查看。
 
 ## 5. 模块关键实现说明
 
@@ -201,18 +223,21 @@ fund_platform/
 - **`db.py`**：`SCHEMA` 九张表（`nav / index_eva / signal / rule_state / run_log / txn / dca_plan / dca_exec / schema_migrations`）；`Database` 支持上下文管理器、`transaction()` 事务上下文、WAL/busy_timeout 与 `_migrate()` 幂等补列（v0.10 `fee_rate`；v0.10.1 `txn.source/source_ref` + 唯一幂等索引与 `schema_migrations`）；`nav`/`index_eva` UPSERT；`signal` 唯一约束去重，`status='new'` 为当前有效，`superseded/archived` 不再展示；`rule_state` 存 `last_fired` 与 `state_json`；`txn` 提供 `insert_txn(..., fee_rate=0, source='manual', source_ref=None) / txn_by_source_ref / txns / void_txn / remove_txn`；`dca_plan / dca_exec` 提供计划 CRUD、执行记录与幂等查询；只读查询含 `nav_on_or_before / nav_on_or_after / nav_dates_between / has_any_nav`。
 - **`ledger.py`**：交易账本领域模块；`KINDS / KIND_LABELS / LedgerError / HoldingState`、`replay(holdings, txns)`、`_resolve_pending_buys`、`_resolved_replay`、`effective_holdings(db, cfg, today=None)`、`add_transaction(..., today=None) / list_transactions(limit, today) / void_transaction`。所有会计口径（移动加权成本、在途、自动确认、外扣法费率、已实现盈亏）集中在这里，其他模块不重复计算。
 - **`dca.py`**：定投计划领域模块；`FREQUENCIES / FREQUENCY_LABELS / DcaError / create_plan / update_plan / disable_plan / list_plans / plan_detail / apply_due_plans / active_daily_amounts`。到期写入一律调用 `ledger.add_transaction`（`shares=0` 的在途 `buy`），`dca_exec` 唯一约束保证幂等；交易日优先取库内净值日期，空库退化为周一至周五。
-- **`strategy.py`**：逐只策略领域模块（纯读取组装建议）；`ROLE_META / GRID_STATE_RULE / StrategyError / annualized_vol / fund_spec / holding_role / ref_date / new_grid_state / grid_step / zone_for / sell_trigger_nav / family_key / reset_grid_anchor / build_strategies`；v0.11 新增 `_unit_series / _ma_at / _evaluate_trigger / _evaluate_triggers`，输出逐只 `strategy_budget_yuan / budget_used_yuan / budget_remaining_yuan / budget_basis / profile / thesis / indicators / buy_rule / sell_rule / exit_rule / triggers`，并统一处理同基金合并超上限减仓。网格锚点 `P0` 取 `anchor_date` 当日或之前最近净值，三档买入预算 20/30/50%，每档独立卖出；锚点复核需满 `review_days` 且上涨且估值不贵。`dca_limited` 强制不生成网格。
+- **`strategy.py`**：逐只策略领域模块（纯读取组装建议）；`ROLE_META / GRID_STATE_RULE / StrategyError / annualized_vol / fund_spec / holding_role / ref_date / new_grid_state / grid_step / zone_for / sell_trigger_nav / family_key / reset_grid_anchor / build_strategies`；v0.11 新增 `_unit_series / _ma_at / _evaluate_trigger / _evaluate_triggers`，输出逐只 `strategy_budget_yuan / budget_used_yuan / budget_remaining_yuan / budget_basis / profile / thesis / indicators / buy_rule / sell_rule / exit_rule / triggers`，并统一处理同基金合并超上限减仓。v0.12 买入金额受同基金合并 `max_weight` 剩余空间约束并输出逐只 `what_if`。网格锚点 `P0` 取 `anchor_date` 当日或之前最近净值，三档买入预算 20/30/50%，每档独立卖出；锚点复核需满 `review_days` 且上涨且估值不贵。`dca_limited` 强制不生成网格。
+- **`analytics.py`**：组合分析领域模块（纯只读）；`PERIODS / xirr / build_concentration / build_account_summary / build_health / build_analytics`；只用本地净值与账本，不联网、不引入 pandas/numpy；输出 `as_of / method / periods / account / concentration / health / data_status / risk_asset_weight`。
+- **`status.py`**：数据状态领域模块（纯只读）；`build_data_status(db, cfg, snap, today=None)`；检查净值/估值新鲜度、最近任务、报告/待确认/备份，输出 `overall / items / issues / latest_run / latest_backup / ...`；不写文件。
+- **`backup.py`**：备份恢复领域模块；`BackupError / create_backup / inspect_backup / restore_backup / read_backup_bytes`；zip 校验清单与 `manifest.json` 格式常量；恢复前自动 `pre-restore` 备份并原子替换数据库/配置。
 - **`calc.py`**：`portfolio_snapshot` 的持仓来源改为 `effective_holdings(db, cfg)`；`Position` 含 `market_value = shares × unit + in_transit`；`total_ret` 仅在 `total_cost > 0` 时计算，避免成本为负时收益率方向失真；新增 `valuation_score`（PE/PB 分位综合分）与 `rebalance_band`（5/25 带宽）。
-- **`rules.py`**：六个规则函数统一签名 `rule_xxx(db, cfg, rule, today, snap, out)`，注册在 `RULE_FUNCS`（`valuation_dca / grid / active_review / take_profit / rebalance / position_cap`）；内置冷却期检查与 `signal` 去重；止盈为状态机；`rule_grid` 维护 `rule_state.strategy_grid`（锚点、步长、未平仓档位、自动复核/重设历史）并生成 `grid_buy_lN / grid_sell_lN / grid_rebase` 信号；v0.11 起网格买入不再因大类超配被阻断（只受估值、仓位上限与止盈冲突约束）；`rebalance` 使用 `calc.rebalance_band`；`position_cap` 按同基金 A/C 合并。
+- **`rules.py`**：六个规则函数统一签名 `rule_xxx(db, cfg, rule, today, snap, out)`，注册在 `RULE_FUNCS`（`valuation_dca / grid / active_review / take_profit / rebalance / position_cap`）；内置冷却期检查与 `signal` 去重；止盈为状态机；`rule_grid` 维护 `rule_state.strategy_grid`（锚点、步长、未平仓档位、自动复核/重设历史）并生成 `grid_buy_lN / grid_sell_lN / grid_rebase` 信号；v0.11 起网格买入不再因大类超配被阻断（只受估值、仓位上限与止盈冲突约束）；v0.12 逐只 `spec.max_weight` 优先于全局 `position_cap`，按同基金合并剩余空间部分买入，空间不足 1 元不建档；`rebalance` 使用 `calc.rebalance_band`；`position_cap` 按同基金 A/C 合并。
 - **`radar.py`**：读取最新 `index_eva` 快照，按 `pe_pct` 升序；标记是否被持仓 `tracked_index` 引用；可过滤 `max_percentile` 与 `exclude_types`。
 - **`presenters.py`**：纯展示辅助模块，无内部依赖；`RULE_NAMES / ACTION_LABELS / rule_name() / action_label() / signal_object()`；新增 `grid / active_review` 规则名与 `grid_buy_lN / grid_sell_lN / grid_rebase / active_review_drawdown / active_trim` 动作文案。`report.py`、`dashboard.py`、`notify.py` 对规则名、动作文案、信号对象只调用它。
 - **`report.py`**：生成中文 Markdown 日报（十章）：账户概览、最近操作记录、定投计划、今日信号、大类配置（5/25 带宽）、估值定投倍数（PE/PB 综合分）、逐只策略建议、持仓明细、低位雷达、口径说明与免责声明。
 - **`notify.py`**：仅当 `notify.enabled` 且 `webhook` 非空时发送；无信号默认不打扰（可配 `send_when_no_signal`）。
-- **`dashboard.py`**：`build_dashboard_data(db, cfg, include_nav=False)`、`render_dashboard(boot)`、`write_dashboard_static(db, cfg)`；持有 `FRONTEND_DIR / INDEX_FILE / BOOT_TOKEN / NAV_POINTS_STATIC`，依赖 `presenters.py`、`strategy.py` 与 `frontend/index.html`；总览数据包含 `transactions / dca_plans / strategies / strategy_summary`。
+- **`dashboard.py`**：`build_dashboard_data(db, cfg, include_nav=False)`、`render_dashboard(boot)`、`write_dashboard_static(db, cfg)`；持有 `FRONTEND_DIR / INDEX_FILE / STYLE_FILE / APP_FILE / BOOT_TOKEN / NAV_POINTS_STATIC`，依赖 `presenters.py`、`strategy.py`、`status.py`、`analytics.py` 与 `frontend/{index.html,styles.css,app.js}`；总览数据包含 `transactions / dca_plans / strategies / strategy_summary / data_status / analytics`；渲染时把 CSS/JS 内联进 `index.html` 占位符。
 - **`tasks.py`**：`TASKS=("update","check","report","dca","daily")`、`_TASK_LOCK`、`run_update`、`run_dca`、`run_check`、`run_report`、`run_daily`、`run_task`、`apply_transaction`、`void_transaction`、`apply_dca_plan`、`update_dca_plan`、`disable_dca_plan`、`reset_grid_anchor`；CLI、Web API、计划任务共用的唯一流水线实现，只返回结构化结果，不打印。
-- **`web.py`**：仅 HTTP 传输层：`make_handler(root)` 与 `serve(...)`；路由调用 `dashboard`、`dca`、`strategy`、`tasks`；支持 `GET/POST/PATCH/DELETE` 定投接口与 `reset-anchor`，`_read_json` 校验请求体。
-- **`frontend/index.html`**：单文件自包含原生前端（无外部资源/构建链）；顶部吸顶导航用 hash 路由切换总览/持仓/策略/交易/定投五个展示页，卡片以 `data-page` 归属页面并由 CSS 显隐；包含 KPI、资产配置、信号、持仓表、净值 canvas、逐只策略（策略卡显示预算/已用/剩余、触发条件 chip、可展开的画像/指标/规则文本）、交易表单（含申购费率与自动确认展示）、定投计划；离线快照按 `live=false` 隐藏写入口与交易/定投标签。
-- **`cli.py`**：10 个子命令：`update / report / check / dca / radar / push / daily / serve / dashboard / status`；只做参数解析、日志初始化与调用 `tasks`/`dashboard`/`radar`，并负责控制台输出。
+- **`web.py`**：仅 HTTP 传输层：`make_handler(root)` 与 `serve(...)`；路由调用 `dashboard`、`dca`、`strategy`、`backup`、`tasks`；支持 `GET/POST/PATCH/DELETE` 定投接口、`reset-anchor` 与 `GET /api/backup`，`_read_json` 校验请求体。
+- **`frontend/`**：`index.html`（页面骨架/导航/各展示页结构 + 占位符）、`styles.css`（全部样式）、`app.js`（原生 JS：hash 路由、渲染、canvas 图表、交易/定投/备份交互）；顶部吸顶导航切换总览/分析/持仓/策略/交易/定投六页，卡片以 `data-page` 归属页面并由 CSS 显隐；分析页包含体检、回溯、集中度、数据状态与备份；策略卡显示预算、触发 chip、what-if 与可展开规则；离线快照按 `live=false` 隐藏写入口、交易/定投标签与备份按钮，源文件由 `render_dashboard` 内联后仍为单文件。
+- **`cli.py`**：12 个子命令：`update / report / check / dca / radar / push / daily / serve / dashboard / status / backup / restore`；只做参数解析、日志初始化与调用 `tasks`/`dashboard`/`radar`/`backup`，并负责控制台输出。
 
 ## 6. 配置与运维
 
