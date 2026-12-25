@@ -10,7 +10,7 @@ from . import analytics as analytics_service
 from . import dca as dca_service
 from . import strategy as strategy_service
 from .calc import portfolio_snapshot, rebalance_band, valuation_score, valuation_tier
-from .config import Config
+from .config import Config, fund_type_info
 from .db import Database
 from .ledger import list_transactions
 from .presenters import KNOWN_RULE_IDS, action_label, rule_name, signal_object
@@ -60,12 +60,16 @@ def build_dashboard_data(db: Database, cfg: Config, include_nav: bool = False) -
     positions = []
     for p in sorted(snap["positions"], key=lambda p: -p.est_value):
         h = p.holding
+        fund_type, fund_type_label, fund_subtype_label = fund_type_info(h.name, h.category)
         positions.append(
             {
                 "code": h.code,
                 "name": h.name,
                 "category": h.category,
                 "label": p.label,
+                "fund_type": fund_type,
+                "fund_type_label": fund_type_label,
+                "fund_subtype_label": fund_subtype_label,
                 "shares": h.shares,
                 "cost": h.cost,
                 "unit": p.unit,

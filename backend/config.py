@@ -87,6 +87,34 @@ class Holding:
     note: str = ""
 
 
+FUND_TYPE_LABELS = {
+    "bond": "债基",
+    "index": "指数基金",
+    "active": "主动基金",
+    "gold": "黄金/商品",
+}
+
+
+def fund_type_info(name: str, category: str) -> tuple[str, str, str]:
+    """标准基金类型（按大类与名称判断，不把 tracked_index 代理误当成指数基金）。
+
+    返回 (fund_type, fund_type_label, fund_subtype_label)。指数增强归入指数基金，
+    子类型单独标注；黄金/商品、债基优先按大类判断。
+    """
+    raw_name = str(name or "")
+    cat = str(category or "")
+    compact = raw_name.replace(" ", "").upper()
+    if cat == "bond" or "债" in compact:
+        return "bond", FUND_TYPE_LABELS["bond"], ""
+    if cat == "gold" or "黄金" in compact or "上海金" in compact:
+        return "gold", FUND_TYPE_LABELS["gold"], ""
+    if "指数增强" in compact:
+        return "index", FUND_TYPE_LABELS["index"], "指数增强"
+    if any(tok in compact for tok in ("指数", "ETF", "联接")):
+        return "index", FUND_TYPE_LABELS["index"], ""
+    return "active", FUND_TYPE_LABELS["active"], ""
+
+
 @dataclass
 class Config:
     root: Path

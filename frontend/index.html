@@ -14,13 +14,21 @@
 <header class="topbar">
   <div class="brand">
     <div class="logo" aria-hidden="true">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-2.9 8.2-7 10-4.1-1.8-7-5.5-7-10V6l7-3z"/><path d="M8 12.5l2.4 2.4L16 9.4"/></svg>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-2.9 8.2-7 10-4.1-1.8-7-5.5-7-10V6l7-3z"/><path d="M8 12.5l2.4 2.4L16 9.4"/></svg>
     </div>
-    <div>
+    <div class="brand-text">
       <h1>基金哨兵</h1>
-      <small>Fund Sentinel · Local Portfolio Board</small>
+      <small>Fund Sentinel</small>
     </div>
   </div>
+  <nav class="pagetabs" id="pageTabs" aria-label="看板展示页">
+    <a class="pagetab active" href="#/overview" data-page="overview" aria-current="page">总览</a>
+    <a class="pagetab" href="#/analysis" data-page="analysis">分析</a>
+    <a class="pagetab" href="#/holdings" data-page="holdings">持仓<span class="tab-badge" id="badgeHoldings">—</span></a>
+    <a class="pagetab" href="#/strategy" data-page="strategy">策略<span class="tab-badge" id="badgeStrategy" hidden></span></a>
+    <a class="pagetab" href="#/trade" data-page="trade">交易<span class="tab-badge warn" id="badgeTrade" hidden></span></a>
+    <a class="pagetab" href="#/dca" data-page="dca">定投<span class="tab-badge" id="badgeDca" hidden></span></a>
+  </nav>
   <div class="topbar-right">
     <div class="date-pill">净值 <b id="navDate">—</b> · 估值 <b id="evaDate">—</b></div>
     <button class="icon-btn" id="themeBtn" title="切换深浅色" aria-label="切换深浅色">
@@ -28,29 +36,26 @@
     </button>
   </div>
 </header>
-<nav class="pagetabs" id="pageTabs" aria-label="看板展示页">
-  <a class="pagetab active" href="#/overview" data-page="overview" aria-current="page">总览</a>
-  <a class="pagetab" href="#/analysis" data-page="analysis">分析</a>
-  <a class="pagetab" href="#/holdings" data-page="holdings">持仓<span class="tab-badge" id="badgeHoldings">—</span></a>
-  <a class="pagetab" href="#/strategy" data-page="strategy">策略<span class="tab-badge" id="badgeStrategy" hidden></span></a>
-  <a class="pagetab" href="#/trade" data-page="trade">交易<span class="tab-badge warn" id="badgeTrade" hidden></span></a>
-  <a class="pagetab" href="#/dca" data-page="dca">定投<span class="tab-badge" id="badgeDca" hidden></span></a>
-</nav>
 </div>
 
 <main>
-  <!-- ============ 概览头部 ============ -->
+  <!-- ============ 页头 ============ -->
   <section class="hero">
-    <div>
+    <div class="hero-copy">
       <h2 id="pageHeading">今日看板</h2>
       <p class="sub" id="heroSub">正在加载数据…</p>
     </div>
     <div class="actions" id="actions">
       <button class="btn primary" data-task="daily" title="抓取净值 → 执行定投 → 跑规则 → 生成报告与快照"><span class="spin"></span><span class="lbl">一键更新</span></button>
-      <button class="btn" data-task="dca" title="把今天到期的定投计划写入在途（不联网）"><span class="spin"></span><span class="lbl">执行定投</span></button>
-      <button class="btn" data-task="update" title="只抓取最新净值与指数估值"><span class="spin"></span><span class="lbl">抓净值</span></button>
-      <button class="btn" data-task="check" title="只跑规则引擎"><span class="spin"></span><span class="lbl">跑规则</span></button>
-      <button class="btn" data-task="report" title="只重新生成报告"><span class="spin"></span><span class="lbl">生成报告</span></button>
+      <details class="tool-menu">
+        <summary class="btn ghost">更多工具</summary>
+        <div class="tool-menu-body">
+          <button class="btn" data-task="dca" title="把今天到期的定投计划写入在途（不联网）"><span class="spin"></span><span class="lbl">执行定投</span></button>
+          <button class="btn" data-task="update" title="只抓取最新净值与指数估值"><span class="spin"></span><span class="lbl">抓净值</span></button>
+          <button class="btn" data-task="check" title="只跑规则引擎"><span class="spin"></span><span class="lbl">跑规则</span></button>
+          <button class="btn" data-task="report" title="只重新生成报告"><span class="spin"></span><span class="lbl">生成报告</span></button>
+        </div>
+      </details>
     </div>
   </section>
 
@@ -60,269 +65,129 @@
   <div class="task-banner" id="taskBanner" hidden></div>
   <div class="status-bar" id="dataStatusBar" aria-label="数据状态"></div>
 
-  <!-- ============ KPI ============ -->
-  <section class="kpis" id="kpis" data-page="overview"></section>
+  <!-- ============ 总览 ============ -->
+  <div class="page page-overview" data-page="overview">
+    <section class="kpis" id="kpis"></section>
 
-  <!-- ============ 基金详情页 ============ -->
-  <section class="fund-detail" id="fundDetailPage" data-page="fund" aria-live="polite">
-    <div id="fundDetailContent"><div class="ana-empty">正在加载基金详情…</div></div>
-  </section>
-
-  <div class="grid">
-    <!-- ============ 主列 ============ -->
-    <div class="col-main">
-      <!-- ============ 分析页：组合体检 ============ -->
-      <section class="card" id="healthCard" data-page="analysis">
+    <div class="ov-top">
+      <section class="card nav-card" id="navCard">
         <div class="card-head">
-          <h3 class="card-title"><span class="dot"></span>组合体检</h3>
-          <span class="card-sub" id="healthSub">规则化结构检查 · 不是收益预测或买卖评级</span>
+          <h3 class="card-title">净值走势</h3>
+          <div class="range-btns" id="rangeBtns">
+            <button data-days="60">3月</button>
+            <button data-days="120">6月</button>
+            <button data-days="250" class="on">1年</button>
+            <button data-days="4000">全部</button>
+          </div>
         </div>
-        <div id="healthWrap"><div class="ana-empty">正在分析…</div></div>
+        <div class="nav-head">
+          <select class="select" id="fundSelect" aria-label="选择基金"></select>
+          <div class="nav-legend"><span><i class="lg-line"></i>单位净值</span><span><i class="lg-dash"></i>MA20</span></div>
+        </div>
+        <div class="chart-box">
+          <canvas id="navChart"></canvas>
+          <div class="nav-tip" id="navTip"></div>
+        </div>
+        <div class="nav-stats" id="navStats"></div>
       </section>
 
-      <!-- ============ 分析页：收益与风险回溯 ============ -->
-      <section class="card" id="analyticsCard" data-page="analysis">
+      <section class="card" id="signalsCard">
         <div class="card-head">
-          <h3 class="card-title"><span class="dot"></span>收益与风险回溯</h3>
-          <div class="ana-tools">
-            <div class="ana-tabs" id="anaPeriodTabs">
-              <button type="button" data-ana-period="6m">近6个月</button>
-              <button type="button" data-ana-period="1y">近1年</button>
-              <button type="button" data-ana-period="3y" class="on">近3年</button>
-            </div>
-          </div>
-        </div>
-        <div class="ana-account" id="anaAccount"></div>
-        <div class="ana-metrics" id="anaMetrics"></div>
-        <div class="chart-box ana-chart">
-          <canvas id="anaChart"></canvas>
-          <div class="ana-tip" id="anaTip"></div>
-        </div>
-        <div class="table-foot"><span id="anaMethod"></span></div>
-      </section>
-
-      <!-- ============ 分析页：集中度与配置观察 ============ -->
-      <section class="card" id="concentrationCard" data-page="analysis">
-        <div class="card-head">
-          <h3 class="card-title"><span class="dot"></span>集中度与配置观察</h3>
-          <span class="card-sub">同基金 A/C 合并计算 · 目标偏离仅作观察不冻结策略</span>
-        </div>
-        <div class="conc-grid" id="concWrap"></div>
-        <div class="obs-list" id="obsList"></div>
-      </section>
-
-      <!-- ============ 分析页：数据状态与备份 ============ -->
-      <section class="card" id="dataCard" data-page="analysis">
-        <div class="card-head">
-          <h3 class="card-title"><span class="dot"></span>数据状态与备份</h3>
-          <div class="data-actions">
-            <button class="btn" id="backupBtn" type="button" title="创建并下载包含数据库与本地配置的备份 zip">下载备份</button>
-          </div>
-        </div>
-        <div class="data-grid" id="dataStatusDetail"></div>
-        <div class="issue-list" id="dataIssues"></div>
-        <div class="table-foot"><span>备份包含个人持仓、交易流水与策略配置，只保存在本机；恢复请用命令行 <b>python -m backend restore 备份文件.zip --yes</b>（恢复前自动生成 pre-restore 备份）。</span></div>
-      </section>
-
-      <!-- 今日操作 / 交易台账 -->
-      <section class="card ledger-card" id="ledgerCard" data-page="trade">
-        <div class="card-head">
-          <h3 class="card-title"><span class="dot"></span>今日操作</h3>
-          <span class="card-sub">记录真实交易 · 保存后自动重算持仓 / 信号 / 日报 / 看板</span>
-        </div>
-        <form id="txnForm" class="txn-form" novalidate autocomplete="off">
-          <div class="txn-field span-4">
-            <label for="txnCode">基金</label>
-            <select class="txn-select" id="txnCode"></select>
-          </div>
-          <div class="txn-field span-3">
-            <label for="txnKind">操作类型</label>
-            <select class="txn-select" id="txnKind">
-              <option value="buy">加仓 / 买入</option>
-              <option value="confirm">在途确认</option>
-              <option value="sell">止盈 / 卖出</option>
-              <option value="dividend">现金分红</option>
-              <option value="reinvest">红利再投</option>
-            </select>
-          </div>
-          <div class="txn-field span-2">
-            <label for="txnDate">交易日期</label>
-            <input class="txn-input" id="txnDate" type="date">
-          </div>
-          <div class="txn-field span-3">
-            <label for="txnAmount" id="txnAmountLabel">金额（元）</label>
-            <input class="txn-input num" id="txnAmount" type="text" inputmode="decimal" placeholder="实付金额（必填）">
-          </div>
-          <div class="txn-field span-3">
-            <label for="txnShares" id="txnSharesLabel">份额</label>
-            <input class="txn-input num" id="txnShares" type="text" inputmode="decimal" placeholder="留空 = 在途">
-          </div>
-          <div class="txn-field span-3">
-            <label for="txnPrice" id="txnPriceLabel">确认净值</label>
-            <input class="txn-input num" id="txnPrice" type="text" inputmode="decimal" placeholder="可选">
-          </div>
-          <div class="txn-field span-2" id="txnFeeWrap">
-            <label for="txnFeeRate">申购费率（%）</label>
-            <input class="txn-input num" id="txnFeeRate" type="text" inputmode="decimal" placeholder="默认 0">
-          </div>
-          <div class="txn-field span-4">
-            <label for="txnNote">备注</label>
-            <input class="txn-input" id="txnNote" type="text" maxlength="200" placeholder="可选，例如：定投扣款 / 达到止盈线">
-          </div>
-        </form>
-        <div class="txn-actions">
-          <div class="txn-hint" id="txnHint">选择基金和操作类型后，这里会显示当前可用份额 / 在途金额与填写说明。</div>
-          <button class="btn primary" id="txnSubmit" type="submit" form="txnForm" title="写入本地交易账本并自动刷新分析"><span class="spin"></span><span class="lbl">保存并更新分析</span></button>
-        </div>
-        <div class="txn-list-head">
-          <span class="txn-list-title">最近操作记录</span>
-          <span class="card-sub" id="txnCount">—</span>
-        </div>
-        <div class="table-scroll">
-          <table class="holdings txn-table">
-            <thead>
-              <tr>
-                <th>日期</th>
-                <th>基金</th>
-                <th>操作</th>
-                <th>金额</th>
-                <th>份额</th>
-                <th>已实现盈亏</th>
-                <th>备注</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody id="txnListBody"></tbody>
-          </table>
-        </div>
-        <div class="table-foot"><span>移动加权平均成本；买入日期早于今天且当日/下一交易日净值已入库时，会按该净值自动确认份额（不改写原始流水）；今天的买入保持在途。撤销会重算，不能撤销会导致后续流水失效的记录。</span></div>
-      </section>
-
-      <!-- 定投计划（限额基金专用） -->
-      <section class="card dca-plan-card" id="dcaPlanCard" data-page="dca">
-        <div class="card-head">
-          <h3 class="card-title"><span class="dot"></span>定投计划</h3>
-          <span class="card-sub">登记后每日任务自动写入在途 · 纳指/标普等限购基金不做网格</span>
-        </div>
-        <form id="dcaForm" class="txn-form" novalidate autocomplete="off">
-          <div class="txn-field span-4">
-            <label for="dcaPlanCode">基金</label>
-            <select class="txn-select" id="dcaPlanCode"></select>
-          </div>
-          <div class="txn-field span-2">
-            <label for="dcaAmount">单次金额（元）</label>
-            <input class="txn-input num" id="dcaAmount" type="text" inputmode="decimal" placeholder="如 100">
-          </div>
-          <div class="txn-field span-3">
-            <label for="dcaFrequency">频率</label>
-            <select class="txn-select" id="dcaFrequency">
-              <option value="daily">每个交易日（周一至周五）</option>
-              <option value="weekly">每周</option>
-              <option value="monthly">每月</option>
-            </select>
-          </div>
-          <div class="txn-field span-3" id="dcaExtraWrap" hidden>
-            <label for="dcaExtraSelect" id="dcaExtraLabel">星期</label>
-            <select class="txn-select" id="dcaExtraSelect"></select>
-            <input class="txn-input num" id="dcaExtraNum" type="number" min="1" max="28" step="1" value="1" hidden>
-          </div>
-          <div class="txn-field span-2">
-            <label for="dcaStartDate">开始日期</label>
-            <input class="txn-input" id="dcaStartDate" type="date">
-          </div>
-          <div class="txn-field span-2">
-            <label for="dcaEndDate">结束日期（可选）</label>
-            <input class="txn-input" id="dcaEndDate" type="date">
-          </div>
-          <div class="txn-field span-8">
-            <label for="dcaNote">备注</label>
-            <input class="txn-input" id="dcaNote" type="text" maxlength="200" placeholder="例如：摩根纳指100 每日最大限额">
-          </div>
-        </form>
-        <div class="txn-actions">
-          <div class="txn-hint" id="dcaHint">登记当天不自动补写（今天若已手工买入，首次自动执行从下一个交易日开始）；到期先写入「在途买入」，下一交易日净值入库后自动按净值确认份额；如需按平台实际到账份额修正，可用「在途确认」覆盖。</div>
-          <button class="btn primary" id="dcaSubmit" type="submit" form="dcaForm" title="保存定投计划并自动刷新"><span class="spin"></span><span class="lbl">保存定投计划</span></button>
-        </div>
-        <div class="dca-plan-summary" id="dcaPlanSummary"></div>
-        <div class="txn-list-head">
-          <span class="txn-list-title">已登记计划</span>
-          <span class="card-sub" id="dcaPlanCount">—</span>
-        </div>
-        <div class="table-scroll">
-          <table class="holdings txn-table">
-            <thead>
-              <tr>
-                <th>基金</th>
-                <th>单次（元）</th>
-                <th>频率</th>
-                <th>首次 / 结束</th>
-                <th>状态</th>
-                <th>已执行</th>
-                <th>累计（元）</th>
-                <th>最近执行</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody id="dcaPlanBody"></tbody>
-          </table>
-        </div>
-        <div class="table-foot"><span>每个计划每个交易日只写一次，停服后补跑也不会重复；暂停后重新启用不会补写暂停期间；删除 = 停用并保留历史流水。</span></div>
-      </section>
-
-      <!-- 逐只策略建议 -->
-      <section class="card strategy-card" id="strategyCard" data-page="strategy">
-        <div class="card-head">
-          <h3 class="card-title"><span class="dot"></span>逐只投资策略建议</h3>
-          <div class="strat-tools">
-            <div class="strat-filters" id="stratFilters">
-              <button class="fbtn on" data-sfilter="all" type="button">全部</button>
-              <button class="fbtn" data-sfilter="trade" type="button">买入/卖出</button>
-              <button class="fbtn" data-sfilter="grid" type="button">网格</button>
-              <button class="fbtn" data-sfilter="dca" type="button">定投</button>
-              <button class="fbtn" data-sfilter="review" type="button">复核/暂停</button>
-            </div>
-            <span class="strat-summary" id="stratSummary"></span>
-          </div>
-        </div>
-        <div class="strat-list" id="strategyList"></div>
-        <div class="table-foot"><span>网格锚点 P0 取策略参考日净值，不是每天重设；步长 = 0.5×近250日年化波动率（默认 8%~15%）；三档预算 20%/30%/50%，反弹一格卖一格。满 180 天且净值回到锚点上方、估值&lt;70%分位才上移锚点，下跌中不重设。限额基金只定投、不网格。</span></div>
-      </section>
-
-      <!-- 资产配置 -->
-      <section class="card" id="allocationCard" data-page="overview">
-        <div class="card-head">
-          <h3 class="card-title"><span class="dot"></span>资产配置 vs 目标</h3>
-          <span class="card-sub">柱长 = 当前占比 · 竖线 = 目标占比</span>
-        </div>
-        <div class="alloc-layout">
-          <div class="donut-wrap">
-            <div id="donut"></div>
-            <div class="donut-center">
-              <div class="dc-val num" id="donutVal">—</div>
-              <div class="dc-lab">总市值（元）</div>
-            </div>
-          </div>
-          <div class="alloc-rows" id="allocRows"></div>
-        </div>
-      </section>
-
-      <!-- 今日信号 -->
-      <section class="card" id="signalsCard" data-page="overview">
-        <div class="card-head">
-          <h3 class="card-title"><span class="dot"></span>今日信号</h3>
+          <h3 class="card-title">今日信号</h3>
           <span class="card-sub" id="signalSub"></span>
         </div>
         <div class="signal-list" id="signalList"></div>
       </section>
+    </div>
 
-      <!-- 持仓明细 -->
-      <section class="card" id="holdingsCard" data-page="holdings">
+    <section class="card" id="allocationCard">
+      <div class="card-head">
+        <h3 class="card-title">资产配置 vs 目标</h3>
+        <span class="card-sub">柱长 = 当前占比 · 竖线 = 目标占比</span>
+      </div>
+      <div class="alloc-layout">
+        <div class="donut-wrap">
+          <div id="donut"></div>
+          <div class="donut-center">
+            <div class="dc-val num" id="donutVal">—</div>
+            <div class="dc-lab">总市值（元）</div>
+          </div>
+        </div>
+        <div class="alloc-rows" id="allocRows"></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ============ 分析 ============ -->
+  <div class="page page-analysis" data-page="analysis">
+    <section class="card" id="healthCard">
+      <div class="card-head">
+        <h3 class="card-title">组合体检</h3>
+        <span class="card-sub" id="healthSub">规则化结构检查 · 不是收益预测或买卖评级</span>
+      </div>
+      <div id="healthWrap"><div class="ana-empty">正在分析…</div></div>
+    </section>
+
+    <section class="card" id="analyticsCard">
+      <div class="card-head">
+        <h3 class="card-title">收益与风险回溯</h3>
+        <div class="ana-tools">
+          <div class="ana-tabs" id="anaPeriodTabs">
+            <button type="button" data-ana-period="6m">近6个月</button>
+            <button type="button" data-ana-period="1y">近1年</button>
+            <button type="button" data-ana-period="3y" class="on">近3年</button>
+          </div>
+        </div>
+      </div>
+      <div class="ana-account" id="anaAccount"></div>
+      <div class="ana-metrics" id="anaMetrics"></div>
+      <div class="chart-box ana-chart">
+        <canvas id="anaChart"></canvas>
+        <div class="ana-tip" id="anaTip"></div>
+      </div>
+      <div class="table-foot"><span id="anaMethod"></span></div>
+    </section>
+
+    <section class="card" id="concentrationCard">
+      <div class="card-head">
+        <h3 class="card-title">集中度与配置观察</h3>
+        <span class="card-sub">同基金 A/C 合并计算 · 目标偏离仅作观察不冻结策略</span>
+      </div>
+      <div class="conc-grid" id="concWrap"></div>
+      <div class="obs-list" id="obsList"></div>
+    </section>
+
+    <section class="card" id="dataCard">
+      <div class="card-head">
+        <h3 class="card-title">数据状态与备份</h3>
+        <div class="data-actions">
+          <button class="btn" id="backupBtn" type="button" title="创建并下载包含数据库与本地配置的备份 zip">下载备份</button>
+        </div>
+      </div>
+      <div class="data-grid" id="dataStatusDetail"></div>
+      <div class="issue-list" id="dataIssues"></div>
+      <div class="table-foot"><span>备份包含个人持仓、交易流水与策略配置，只保存在本机；恢复请用命令行 <b>python -m backend restore 备份文件.zip --yes</b>（恢复前自动生成 pre-restore 备份）。</span></div>
+    </section>
+  </div>
+
+  <!-- ============ 持仓 ============ -->
+  <div class="page page-holdings" data-page="holdings">
+    <div class="two-col">
+      <section class="card" id="holdingsCard">
         <div class="card-head">
-          <h3 class="card-title"><span class="dot"></span>持仓明细</h3>
+          <h3 class="card-title">全部持仓</h3>
           <div class="table-tools">
             <div class="plat-filters" id="platformFilters"></div>
             <input class="search" id="holdingSearch" type="search" placeholder="搜索基金名称 / 代码…">
           </div>
+        </div>
+        <div class="holding-filter-row" id="holdingTypeFilters" role="group" aria-label="按基金类型筛选">
+          <span class="filter-label">类型</span>
+          <button class="fbtn on" data-htype="all" type="button" aria-pressed="true">全部</button>
+          <button class="fbtn" data-htype="bond" type="button" aria-pressed="false">债基</button>
+          <button class="fbtn" data-htype="index" type="button" aria-pressed="false">指数基金</button>
+          <button class="fbtn" data-htype="active" type="button" aria-pressed="false">主动基金</button>
+          <button class="fbtn" data-htype="gold" type="button" aria-pressed="false">黄金/商品</button>
         </div>
         <div class="table-scroll">
           <table class="holdings">
@@ -347,56 +212,224 @@
           <span>红涨绿跌 · 点击表头可排序</span>
         </div>
       </section>
-    </div>
 
-    <!-- ============ 侧列 ============ -->
-    <aside class="col-side">
-      <!-- 净值走势 -->
-      <section class="card" id="navCard" data-page="overview">
+      <aside class="side-stack">
+        <section class="card radar-card" id="radarCard">
+          <div class="card-head">
+            <h3 class="card-title">低位指数雷达</h3>
+            <span class="card-sub" id="radarSub"></span>
+          </div>
+          <div class="filter-row" id="radarFilters">
+            <button class="fbtn on" data-filter="all">全部低位</button>
+            <button class="fbtn" data-filter="tracked">仅持仓相关 ★</button>
+          </div>
+          <div class="radar-list" id="radarList"></div>
+          <div class="table-foot"><span>按 PE 历史分位从低到高 · 条形满格 = 低估线 · 数据来自蛋卷基金</span></div>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <!-- ============ 策略 ============ -->
+  <div class="page page-strategy" data-page="strategy">
+    <div class="two-col">
+      <section class="card strategy-card" id="strategyCard">
         <div class="card-head">
-          <h3 class="card-title"><span class="dot"></span>净值走势</h3>
-          <div class="range-btns" id="rangeBtns">
-            <button data-days="60">3月</button>
-            <button data-days="120">6月</button>
-            <button data-days="250" class="on">1年</button>
-            <button data-days="4000">全部</button>
+          <h3 class="card-title">逐只投资策略建议</h3>
+          <div class="strat-tools">
+            <div class="strat-filter-rows">
+              <div class="strat-filter-row" id="stratTypeFilters" role="group" aria-label="按基金类型筛选">
+                <span class="filter-label">类型</span>
+                <button class="fbtn on" data-stype="all" type="button" aria-pressed="true">全部</button>
+                <button class="fbtn" data-stype="bond" type="button" aria-pressed="false">债基</button>
+                <button class="fbtn" data-stype="index" type="button" aria-pressed="false">指数基金</button>
+                <button class="fbtn" data-stype="active" type="button" aria-pressed="false">主动基金</button>
+                <button class="fbtn" data-stype="gold" type="button" aria-pressed="false">黄金/商品</button>
+              </div>
+              <div class="strat-filter-row" id="stratActionFilters" role="group" aria-label="按当前操作筛选">
+                <span class="filter-label">操作</span>
+                <button class="fbtn on" data-saction="all" type="button" aria-pressed="true">全部</button>
+                <button class="fbtn" data-saction="buy" type="button" aria-pressed="false">适合买入</button>
+                <button class="fbtn" data-saction="sell" type="button" aria-pressed="false">适合卖出</button>
+                <button class="fbtn" data-saction="dca" type="button" aria-pressed="false">可定投</button>
+                <button class="fbtn" data-saction="hold" type="button" aria-pressed="false">等待/持有</button>
+                <button class="fbtn" data-saction="review" type="button" aria-pressed="false">复核/清理</button>
+                <button class="fbtn" data-saction="grid" type="button" aria-pressed="false">网格</button>
+              </div>
+            </div>
+            <span class="strat-summary" id="stratSummary"></span>
           </div>
         </div>
-        <div class="nav-head">
-          <select class="select" id="fundSelect" aria-label="选择基金"></select>
-        </div>
-        <div class="chart-box">
-          <canvas id="navChart"></canvas>
-          <div class="nav-tip" id="navTip"></div>
-        </div>
-        <div class="nav-stats" id="navStats"></div>
+        <div class="strat-list" id="strategyList"></div>
+        <div class="table-foot"><span>网格锚点 P0 取策略参考日净值，不是每天重设；步长 = 0.5×近250日年化波动率（默认 8%~15%）；三档预算 20%/30%/50%，反弹一格卖一格。满 180 天且净值回到锚点上方、估值&lt;70%分位才上移锚点，下跌中不重设。限额基金只定投、不网格。</span></div>
       </section>
 
-      <!-- 估值定投倍数 -->
-      <section class="card" id="dcaMultCard" data-page="strategy">
-        <div class="card-head">
-          <h3 class="card-title"><span class="dot"></span>估值定投倍数</h3>
-          <span class="card-sub">相对每月基准定投额</span>
-        </div>
-        <div class="dca-list" id="dcaList"></div>
-        <div class="table-foot"><span>倍数 = 基准定投额 × 倍数；1.0x 为按原计划投</span></div>
-      </section>
-
-      <!-- 低位指数雷达 -->
-      <section class="card" id="radarCard" data-page="holdings">
-        <div class="card-head">
-          <h3 class="card-title"><span class="dot"></span>低位指数雷达</h3>
-          <span class="card-sub" id="radarSub"></span>
-        </div>
-        <div class="filter-row" id="radarFilters">
-          <button class="fbtn on" data-filter="all">全部低位</button>
-          <button class="fbtn" data-filter="tracked">仅持仓相关 ★</button>
-        </div>
-        <div class="radar-list" id="radarList" style="margin-top:8px"></div>
-        <div class="table-foot"><span>按 PE 历史分位从低到高；数据来自蛋卷基金</span></div>
-      </section>
-    </aside>
+      <aside class="side-stack">
+        <section class="card" id="dcaMultCard">
+          <div class="card-head">
+            <h3 class="card-title">估值定投倍数</h3>
+            <span class="card-sub">相对每月基准定投额</span>
+          </div>
+          <div class="dca-list" id="dcaList"></div>
+          <div class="table-foot"><span>倍数 = 基准定投额 × 倍数；1.0x 为按原计划投</span></div>
+        </section>
+      </aside>
+    </div>
   </div>
+
+  <!-- ============ 交易 ============ -->
+  <div class="page page-trade" data-page="trade">
+    <section class="card ledger-card" id="ledgerCard">
+      <div class="card-head">
+        <h3 class="card-title">今日操作</h3>
+        <span class="card-sub">记录真实交易 · 保存后自动重算持仓 / 信号 / 日报 / 看板</span>
+      </div>
+      <form id="txnForm" class="txn-form" novalidate autocomplete="off">
+        <div class="txn-field span-4">
+          <label for="txnCode">基金</label>
+          <select class="txn-select" id="txnCode"></select>
+        </div>
+        <div class="txn-field span-3">
+          <label for="txnKind">操作类型</label>
+          <select class="txn-select" id="txnKind">
+            <option value="buy">加仓 / 买入</option>
+            <option value="confirm">在途确认</option>
+            <option value="sell">止盈 / 卖出</option>
+            <option value="dividend">现金分红</option>
+            <option value="reinvest">红利再投</option>
+          </select>
+        </div>
+        <div class="txn-field span-2">
+          <label for="txnDate">交易日期</label>
+          <input class="txn-input" id="txnDate" type="date">
+        </div>
+        <div class="txn-field span-3">
+          <label for="txnAmount" id="txnAmountLabel">金额（元）</label>
+          <input class="txn-input num" id="txnAmount" type="text" inputmode="decimal" placeholder="实付金额（必填）">
+        </div>
+        <div class="txn-field span-3">
+          <label for="txnShares" id="txnSharesLabel">份额</label>
+          <input class="txn-input num" id="txnShares" type="text" inputmode="decimal" placeholder="留空 = 在途">
+        </div>
+        <div class="txn-field span-3">
+          <label for="txnPrice" id="txnPriceLabel">确认净值</label>
+          <input class="txn-input num" id="txnPrice" type="text" inputmode="decimal" placeholder="可选">
+        </div>
+        <div class="txn-field span-2" id="txnFeeWrap">
+          <label for="txnFeeRate">申购费率（%）</label>
+          <input class="txn-input num" id="txnFeeRate" type="text" inputmode="decimal" placeholder="默认 0">
+        </div>
+        <div class="txn-field span-4">
+          <label for="txnNote">备注</label>
+          <input class="txn-input" id="txnNote" type="text" maxlength="200" placeholder="可选，例如：定投扣款 / 达到止盈线">
+        </div>
+      </form>
+      <div class="txn-actions">
+        <div class="txn-hint" id="txnHint">选择基金和操作类型后，这里会显示当前可用份额 / 在途金额与填写说明。</div>
+        <button class="btn primary" id="txnSubmit" type="submit" form="txnForm" title="写入本地交易账本并自动刷新分析"><span class="spin"></span><span class="lbl">保存并更新分析</span></button>
+      </div>
+      <div class="txn-list-head">
+        <span class="txn-list-title">最近操作记录</span>
+        <span class="card-sub" id="txnCount">—</span>
+      </div>
+      <div class="table-scroll">
+        <table class="holdings txn-table">
+          <thead>
+            <tr>
+              <th>日期</th>
+              <th>基金</th>
+              <th>操作</th>
+              <th>金额</th>
+              <th>份额</th>
+              <th>已实现盈亏</th>
+              <th>备注</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="txnListBody"></tbody>
+        </table>
+      </div>
+      <div class="table-foot"><span>移动加权平均成本；买入日期早于今天且当日/下一交易日净值已入库时，会按该净值自动确认份额（不改写原始流水）；今天的买入保持在途。撤销会重算，不能撤销会导致后续流水失效的记录。</span></div>
+    </section>
+  </div>
+
+  <!-- ============ 定投 ============ -->
+  <div class="page page-dca" data-page="dca">
+    <section class="card dca-plan-card" id="dcaPlanCard">
+      <div class="card-head">
+        <h3 class="card-title">定投计划</h3>
+        <span class="card-sub">登记后每日任务自动写入在途 · 纳指/标普等限购基金不做网格</span>
+      </div>
+      <form id="dcaForm" class="txn-form" novalidate autocomplete="off">
+        <div class="txn-field span-4">
+          <label for="dcaPlanCode">基金</label>
+          <select class="txn-select" id="dcaPlanCode"></select>
+        </div>
+        <div class="txn-field span-2">
+          <label for="dcaAmount">单次金额（元）</label>
+          <input class="txn-input num" id="dcaAmount" type="text" inputmode="decimal" placeholder="如 100">
+        </div>
+        <div class="txn-field span-3">
+          <label for="dcaFrequency">频率</label>
+          <select class="txn-select" id="dcaFrequency">
+            <option value="daily">每个交易日（周一至周五）</option>
+            <option value="weekly">每周</option>
+            <option value="monthly">每月</option>
+          </select>
+        </div>
+        <div class="txn-field span-3" id="dcaExtraWrap" hidden>
+          <label for="dcaExtraSelect" id="dcaExtraLabel">星期</label>
+          <select class="txn-select" id="dcaExtraSelect"></select>
+          <input class="txn-input num" id="dcaExtraNum" type="number" min="1" max="28" step="1" value="1" hidden>
+        </div>
+        <div class="txn-field span-2">
+          <label for="dcaStartDate">开始日期</label>
+          <input class="txn-input" id="dcaStartDate" type="date">
+        </div>
+        <div class="txn-field span-2">
+          <label for="dcaEndDate">结束日期（可选）</label>
+          <input class="txn-input" id="dcaEndDate" type="date">
+        </div>
+        <div class="txn-field span-8">
+          <label for="dcaNote">备注</label>
+          <input class="txn-input" id="dcaNote" type="text" maxlength="200" placeholder="例如：摩根纳指100 每日最大限额">
+        </div>
+      </form>
+      <div class="txn-actions">
+        <div class="txn-hint" id="dcaHint">登记当天不自动补写（今天若已手工买入，首次自动执行从下一个交易日开始）；到期先写入「在途买入」，下一交易日净值入库后自动按净值确认份额；如需按平台实际到账份额修正，可用「在途确认」覆盖。</div>
+        <button class="btn primary" id="dcaSubmit" type="submit" form="dcaForm" title="保存定投计划并自动刷新"><span class="spin"></span><span class="lbl">保存定投计划</span></button>
+      </div>
+      <div class="dca-plan-summary" id="dcaPlanSummary"></div>
+      <div class="txn-list-head">
+        <span class="txn-list-title">已登记计划</span>
+        <span class="card-sub" id="dcaPlanCount">—</span>
+      </div>
+      <div class="table-scroll">
+        <table class="holdings txn-table">
+          <thead>
+            <tr>
+              <th>基金</th>
+              <th>单次（元）</th>
+              <th>频率</th>
+              <th>首次 / 结束</th>
+              <th>状态</th>
+              <th>已执行</th>
+              <th>累计（元）</th>
+              <th>最近执行</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="dcaPlanBody"></tbody>
+        </table>
+      </div>
+      <div class="table-foot"><span>每个计划每个交易日只写一次，停服后补跑也不会重复；暂停后重新启用不会补写暂停期间；删除 = 停用并保留历史流水。</span></div>
+    </section>
+  </div>
+
+  <!-- ============ 基金详情 ============ -->
+  <section class="fund-detail" id="fundDetailPage" data-page="fund" aria-live="polite">
+    <div id="fundDetailContent"><div class="ana-empty">正在加载基金详情…</div></div>
+  </section>
 
   <footer>
     <span id="footDisclaimer">本工具输出仅为基于公开数据的规则化提示，不构成投资建议；基金有风险，投资需谨慎。</span>

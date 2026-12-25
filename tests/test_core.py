@@ -139,6 +139,16 @@ class TestCalc(unittest.TestCase):
         self.assertEqual(valuation_multiplier(rules, 0.85), 0.5)
         self.assertIsNone(valuation_multiplier(rules, None))
 
+    def test_fund_type_classification(self):
+        from backend.config import fund_type_info
+
+        self.assertEqual(fund_type_info("兴全恒悦180天持有期债券A", "bond")[:2], ("bond", "债基"))
+        self.assertEqual(fund_type_info("华安黄金ETF联接I", "gold")[:2], ("gold", "黄金/商品"))
+        self.assertEqual(fund_type_info("易方达科创创业50联接A", "a_core")[:2], ("index", "指数基金"))
+        self.assertEqual(fund_type_info("国泰海通中证1000指数增强C", "a_satellite"), ("index", "指数基金", "指数增强"))
+        # tracked_index 只是估值代理，主动基金不能误判为指数基金
+        self.assertEqual(fund_type_info("国联医疗健康精选混合C", "a_satellite")[:2], ("active", "主动基金"))
+
 
 class TestRules(unittest.TestCase):
     def setUp(self):
@@ -902,6 +912,8 @@ class TestStrategy(unittest.TestCase):
         self.assertEqual(grid["anchor"]["p0"], 1.0)
         self.assertEqual(grid["anchor"]["step"], 0.10)
         self.assertEqual([l["nav"] for l in grid["levels"]], [0.9, 0.8, 0.7])
+        self.assertEqual([l["sell_nav"] for l in grid["levels"]], [1.0, 0.9, 0.8])
+        self.assertEqual(grid["grid_open_levels"], [])
         self.assertEqual([l["amount_yuan"] for l in grid["levels"]], [200.0, 300.0, 500.0])
         self.assertEqual(grid["levels"][0]["amount_pct"], round(200.0 / 600.0, 6))
         self.assertEqual(grid["action_kind"], "hold")

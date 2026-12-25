@@ -27,7 +27,7 @@ from statistics import pstdev
 from typing import Any
 
 from .calc import rebalance_band, valuation_score, valuation_tier
-from .config import Config, Holding
+from .config import Config, Holding, fund_type_info
 from .db import Database
 
 GRID_STATE_RULE = "strategy_grid"
@@ -602,6 +602,7 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
     out: list[dict] = []
     for p in snap["positions"]:
         h = p.holding
+        fund_type = fund_type_info(h.name, h.category)
         role = holding_role(cfg, h)
         meta = ROLE_META[role]
         spec = fund_spec(cfg, h.code)
@@ -639,6 +640,7 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
         detail = ""
         anchor = None
         levels_out: list[dict] = []
+        grid_open_levels: list[int] = []
         dca_info = None
         grid_budget = float(spec.get("grid_budget") or 0.0) if role in ("core_value", "grid", "gold") else 0.0
         custom_strategy = str(spec.get("strategy") or "").strip()
@@ -774,10 +776,12 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
                         lv = dict(lv)
                         lv["status"] = "已进入" if lv["level"] <= zone else "等待"
                         lv["amount_pct"] = round(lv["amount_yuan"] / total, 6) if total > 0 else None
+                        lv["sell_nav"] = round(sell_trigger_nav(float(a), step, int(lv["level"])), 4)
                         levels_out.append(lv)
                     score = val["composite"] if val else None
                     valuation_block = role == "core_value" and score is not None and score >= 0.80
                     open_levels = {int(x) for x in (state.get("open_levels") or []) if 1 <= int(x) <= len(_TRANCHE_WEIGHTS)}
+                    grid_open_levels = sorted(open_levels)
                     last_zone = int(state.get("last_zone") or 0)
                     sell_hint = _suggested_sell(state, nav, float(a), step, grid_budget)
                     if sell_hint is not None:
@@ -800,7 +804,7 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
                         reason = f"净值 {nav:.4f} 处于第{zone}档，但该档此前已触发或当时受估值限制未执行；不重复提示同一档买入。"
                     elif val and val["mult"] not in (None, 1.0) and role == "core_value":
                         action_kind, action = "dca", f"估值定投 {val['mult']:g}x"
-                        reason = f"估值综合分 {val['composite']:.0%}，按估值定投倍数 {val['mult']:g}x 执行；网格等待回落至第1档 {levels[0]['nav']:.4f}。"
+                        reason = f"估值综合分 {val['composite']:.0%}，估值定投倍数 {val['mult']:g}x（登记定投计划后生效）；网格等待回落至第1档 {levels[0]['nav']:.4f}。"
                     else:
                         action_kind, action = "hold", "等待回落"
                         gap = levels[0]["nav"] / nav - 1.0 if nav > 0 else 0.0
@@ -886,6 +890,9 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
                 "name": h.name,
                 "category": h.category,
                 "category_label": p.label,
+                "fund_type": fund_type[0],
+                "fund_type_label": fund_type[1],
+                "fund_subtype_label": fund_type[2],
                 "platform": p.platform,
                 "platform_label": p.platform_label,
                 "role": role,
@@ -919,6 +926,7 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
                 "nav_date": nav_date,
                 "anchor": anchor,
                 "levels": levels_out,
+                "grid_open_levels": grid_open_levels,
                 "grid_budget": round(grid_budget, 2),
                 "dca": dca_info,
                 "valuation": val,
