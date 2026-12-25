@@ -1,7 +1,7 @@
 # 当前项目状态（CURRENT_STATE）
 
-> 最后更新：2026-12-24
-> 对应最新版本：v0.13.2 仓位上限仅提醒 + 显式预算口径 + 网格不再被上限阻断（所有角色取消超上限自动减仓；`max_weight` 只输出独立 `position_alert`，不截断/阻断买卖；未配置 `budget_yuan` 时 `budget_basis="none"`；75 个离线测试）；上一版为 v0.13.1 单只基金投资规划 + 均线/触发价可视化（72 个测试），再前为 v0.13.0 基金详情页（71 个测试）。
+> 最后更新：2026-12-25
+> 对应最新版本：v0.13.2 + 前端体验优化（网格基金顶部买卖时机、基金类型/操作筛选、详情返回恢复滚动与筛选、基金类型统一分类；76 个离线测试）；上一版为 v0.13.2 仓位上限仅提醒 + 显式预算口径（75 个测试），再前为 v0.13.1 单只基金投资规划（72 个测试）。
 > 维护要求：每次任务完成后更新本节状态、验证结果与最新提交。
 
 ## 1. 项目基本信息
@@ -52,27 +52,27 @@
   - `backend/db.py`：`_migrate()` 幂等为 `txn` 补 `fee_rate` 列；新增 `nav_on_or_after(code, date, end)`。
   - `backend/dca.py`：定投计划领域模块（CRUD、交易日判定、到期写入在途买入流水、幂等执行 `dca_exec`、活跃日投汇总）。
   - `backend/strategy.py`：逐只策略领域模块（7 种角色、慢网格锚点/步长/三档、风险预算、主动复核、锚点保护与历史）；v0.11 新增 `_unit_series / _ma_at / _evaluate_trigger / _evaluate_triggers`，输出逐只 `strategy_budget_yuan / budget_used_yuan / budget_remaining_yuan / budget_basis / profile / thesis / indicators / buy_rule / sell_rule / exit_rule / triggers`；v0.13.1 起主动基金超 `max_weight` 只输出 `position_alert` 并新增 `plan_text`；v0.13.2 所有角色统一取消自动超限减仓与买入截断，`max_weight` 只输出独立 `position_alert`，未配置 `budget_yuan` 时 `budget_basis="none"`。
-  - `backend/config.py`：v0.11 扩展 `_ALLOWED_STRATEGY_FIELDS`（新增 `strategy/profile/thesis/indicators/buy_rule/sell_rule/exit_rule/budget_yuan/triggers`）与 `_ALLOWED_TRIGGER_FIELDS / _ALLOWED_MA` 校验；买入 trigger 必填 `amount_yuan`，卖出 `amount_yuan` 与 `ratio` 二选一。
+  - `backend/config.py`：v0.11 扩展 `_ALLOWED_STRATEGY_FIELDS`（新增 `strategy/profile/thesis/indicators/buy_rule/sell_rule/exit_rule/budget_yuan/triggers`）与 `_ALLOWED_TRIGGER_FIELDS / _ALLOWED_MA` 校验；买入 trigger 必填 `amount_yuan`，卖出 `amount_yuan` 与 `ratio` 二选一；新增 `fund_type_info(name, category)` 统一基金类型（债基/指数基金/主动基金/黄金商品，指数增强单独标注子类型，不按 `tracked_index` 代理误判）。
   - `backend/rules.py`：六类规则（`valuation_dca` 用 PE/PB 综合分仅 `core_value`、`grid` 状态机、`active_review`、`take_profit`、`rebalance` 5/25 带宽、`position_cap` A/C 合并），删除旧 `drawdown_buy`；v0.11 移除 `rule_grid` 的 `cat_over` 买入阻断；v0.13.2 起 `rule_grid` 不再按 `max_weight` 拦截/削减档位，`active_review` 超上限动作为 `active_cap_alert` 提醒。
   - `backend/presenters.py`：信号展示唯一来源（新增网格/主动复核规则与动作文案；v0.13.2 新增 `active_cap_alert` 标签，保留旧 `active_trim` 兼容历史信号）。
-  - `backend/dashboard.py`：看板数据组装新增 `dca_plans / strategies / strategy_summary`，静态快照仍全内嵌。
+  - `backend/dashboard.py`：看板数据组装新增 `dca_plans / strategies / strategy_summary`，`positions[]` 新增 `fund_type / fund_type_label / fund_subtype_label` 统一基金类型字段，静态快照仍全内嵌。
   - `backend/tasks.py`：任务编排唯一实现（`TASKS` 增加 `dca`，daily = update→dca→check→report→push；新增定投增改停与重设锚点任务封装）。
   - `backend/web.py` 只保留 HTTP 传输层，新增 `/api/dca-plans` GET/POST/PATCH/DELETE 与 `/api/strategy/reset-anchor`；`cli.py` 新增 `dca` 子命令。
-  - 前端 `frontend/`（v0.12 拆分，v0.13 新增详情页）：`index.html` 骨架（顶部六页 + 独立详情区 `#fundDetailPage`）+ `styles.css`（含详情页响应式样式）+ `app.js`；`dashboard.render_dashboard` 内联替换占位符，离线快照仍为单文件；hash 路由支持 `#/overview` 等六页与 `#/fund/<code>` 子路由；详情页入口：持仓表整行/基金名、策略卡基金名、交易流水/定投计划基金名；详情页展示头部动作/金额/角色标签、6 项 KPI、完整投资策略（当前理由、what-if、画像、持仓逻辑、观察指标、买入/加仓、止盈/减仓、退出规则、估值口径、触发条件表、网格档位/锚点）、近 250 交易日 SVG 净值走势与区间统计、基本信息、持仓与预算、定投计划/当前信号/最近交易；返回记录来源页，支持一键跳总览选中同一基金；策略渲染辅助函数（规则/what-if/触发/档位/锚点）列表与详情共用；离线详情取 `nav_series[code]`，实时取 `/api/nav?code=&days=250`（无新增后端接口）。
+  - 前端 `frontend/`（v0.12 拆分，v0.13 新增详情页；2026-12-25 前端体验优化）：`index.html` 骨架（顶部六页 + 独立详情区 `#fundDetailPage`）+ `styles.css`（深浅色设计系统 + 响应式）+ `app.js`；`dashboard.render_dashboard` 内联替换占位符，离线快照仍为单文件；hash 路由支持 `#/overview` 等六页与 `#/fund/<code>` 子路由；详情页入口：持仓表整行/基金名、策略卡基金名、交易流水/定投计划基金名；详情页展示头部动作/金额/角色/基金类型标签、6 项 KPI、完整投资策略（仓位提醒、当前理由、what-if、什么时候买/卖（含网格档位买卖线）、规则文本、估值口径、锚点）、近 250 交易日 SVG 净值走势与区间统计、基本信息、持仓与预算、定投计划/当前信号/最近交易；网格基金顶部按档展示买入线/金额与买入后反弹一格卖出线/金额（与自定义触发并存时分“策略触发/网格档位”），移除页尾重复网格值；未登记定投计划时 what-if 提示不扣款；返回来源页恢复滚动位置与筛选状态（浏览器返回/刷新详情后返回也恢复）；策略页支持基金类型 × 操作（适合买入/适合卖出/可定投/等待持有/复核清理/网格）二维筛选，持仓页支持基金类型筛选；离线详情取 `nav_series[code]`，实时取 `/api/nav?code=&days=250`。
   - `backend/analytics.py`：`xirr / build_concentration / build_account_summary / build_health / build_analytics`，只用标准库；当前持仓权重每日再平衡模拟曲线（剔除在途、覆盖率 ≥80%、120 点采样）、6m/1y/3y 指标、集中度/A+C 合并、账本 XIRR（不足 30 天不硬算）、四维体检。
   - `backend/status.py`：`build_data_status`，净值/估值/任务/报告/待确认/备份状态，输出 `overall/items/issues`，纯只读。
   - `backend/backup.py`：`create_backup / inspect_backup / restore_backup`，SQLite 一致性快照 + 配置 zip + sha256 manifest；恢复前校验并自动 `pre-restore` 备份、原子替换；CLI `backup / restore` 与 `GET /api/backup`。
-  - `backend/strategy.py` / `rules.py`：v0.13.2 起买入金额只受显式 `budget_yuan` 成本预算约束，未配置预算时不再用 `max_weight` 推导或截断；`max_weight` 只生成独立 `position_alert`；`rule_grid` 不再按上限拦截/削减档位；逐只仍输出 `what_if`。
-- 代码目录：`backend/`（23 个 .py，含 `fetch/`，新增 `analytics.py / status.py / backup.py`）、`frontend/{index.html,styles.css,app.js}`（0 外部 URL）、`tests/test_core.py`（51 例）+ `tests/test_v012.py`（22 例）+ `tests/test_v013.py`（2 例，共 75 例）、`scripts/`、`config/`。
+  - `backend/strategy.py` / `rules.py`：v0.13.2 起买入金额只受显式 `budget_yuan` 成本预算约束，未配置预算时不再用 `max_weight` 推导或截断；`max_weight` 只生成独立 `position_alert`；`rule_grid` 不再按上限拦截/削减档位；逐只仍输出 `what_if`；2026-12-25 起网格 `levels[]` 增加 `sell_nav`（对应档位买入后反弹一格卖出线），顶层增加 `grid_open_levels`，并输出 `fund_type / fund_type_label / fund_subtype_label`。
+- 代码目录：`backend/`（23 个 .py，含 `fetch/`）、`frontend/{index.html,styles.css,app.js}`（0 外部 URL）、`tests/test_core.py`（52 例）+ `tests/test_v012.py`（22 例）+ `tests/test_v013.py`（2 例，共 76 例）、`scripts/`、`config/`。
 - 计划任务 `FundSentinel`：每天 21:20 执行 `E:\fund_platform\scripts\daily.bat`（`python -m backend daily`，无需重新注册）。
 - 桌面快捷方式 `基金哨兵看板.lnk` → `scripts/start_dashboard.bat`（`python -m backend serve`）。
-- 看板本地服务：以实际运行状态为准（`python -m backend serve`，端口 8765）；v0.13 是纯前端文件改动，`render_dashboard` 每次请求读取 `frontend/`，现有服务无需重启即可返回新页面（刷新强制缓存即可）；静态快照需 `python -m backend dashboard` 重新生成。
+- 看板本地服务：`python -m backend serve`（端口 8765，当前单一进程 PID 9228，已清理此前重复的旧服务进程）；前端每次请求读取最新 `frontend/` 文件；后端字段变化需重启服务；静态快照需 `python -m backend dashboard` 重新生成。
 
 ## 4. 运行与验证命令
 
 ```powershell
 Set-Location E:\fund_platform
-python -m unittest discover -s tests -v    # 75 个离线测试
+python -m unittest discover -s tests -v    # 76 个离线测试
 python -m backend status                   # 配置/数据库/持仓概况
 python -m backend update                   # 抓净值 + 估值（约 40 秒，需外网）
 python -m backend check                    # 跑规则

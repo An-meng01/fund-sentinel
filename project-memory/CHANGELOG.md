@@ -3,6 +3,23 @@
 > 格式参考 Keep a Changelog；按版本倒序记录。提交哈希以 `git log` 为准。
 > 更新日期：2026-12-25
 
+## [Unreleased] — 2026-12-25 — 前端体验优化（网格买卖时机 / 类型与操作筛选 / 返回定位）
+
+### Changed
+
+- **统一基金类型**：`backend/config.py` 新增 `fund_type_info(name, category)`（`bond` 债基 / `index` 指数基金（含 `index_enhanced` 子类型“指数增强”） / `active` 主动基金 / `gold` 黄金与商品），按大类与名称判断，不把仅配置 `tracked_index` 代理估值的主动基金误判为指数基金；`dashboard.py` 的 `positions[]` 与 `strategy.py` 的 `strategies[]` 同步输出 `fund_type / fund_type_label / fund_subtype_label`。
+- **网格买卖时机上移**：`strategy.py` 为每个网格档位输出 `sell_nav = sell_trigger_nav(anchor, step, level)`，并输出未卖出的已触发档位 `grid_open_levels`；详情页顶部「什么时候买 / 什么时候卖」新增网格档位卡片（第 N 档：净值回落到买入线 → 买入金额；买入后反弹一格至卖出线 → 卖出同档金额；当前净值、较现价幅度与状态），同时有自定义触发时分为“策略触发 / 网格档位”两组；策略卡同步展示网格买入档位与对应卖出参考线，移除详情页末尾重复的网格值区块。
+- **筛选增强**：策略页新增基金类型筛选（全部/债基/指数基金/主动基金/黄金商品）与操作筛选（全部/适合买入/适合卖出/可定投/等待持有/复核清理/网格）二维组合；持仓页新增基金类型筛选与类型标签（大类列下方）；后端字段为唯一数据来源，筛选按钮同步 `aria-pressed`。
+- **返回定位**：详情页返回来源页时恢复滚动位置与筛选状态（`state.pageScroll` + `sessionStorage` 保存来源页/滚动位置/基金代码）；从应用内进入时返回链接优先 `history.back()`，浏览器返回/直接刷新详情后再返回同样恢复；`history.scrollRestoration='manual'` 避免浏览器抢滚动。
+- **展示细节修复**：未登记定投计划（`action_kind=dca` 且 `amount_yuan=0`）时，what-if 不再显示无意义的“1.08% → 1.08%”，改为提示“估值倍数需登记定投计划后生效，当前不会产生在途或自动扣款”；013304 类网格基金对应策略理由同步改为“（登记定投计划后生效）”；详情页标签/基本信息显示基金类型。
+
+### Verified
+
+- `node --check frontend/app.js`、`python -m compileall -q backend tests`、`python -m unittest discover -s tests -q`：76 例通过（新增基金类型分类与 `sell_nav/grid_open_levels` 断言）。
+- 真实库只读：33 只基金类型分布 `index 14（含指数增强 1） / active 11 / bond 6 / gold 2`；006241 仍判为主动基金；5 只网格基金 `sell_nav` 正确（013304 三档卖出线 0.8438 / 0.7594 / 0.6750）。
+- Chrome DevTools 交互验证：策略筛选（指数 14、主动+买入 1 只 024203、主动+卖出 1 只 019075、网格 5）、类型/操作二维空态、详情返回滚动恢复（策略 900px、持仓 700px）与筛选保留、刷新详情后返回策略恢复 650px、013304 网格 3 卡片、013309 自定义 3 + 网格 3、持仓类型筛选 6/2/14；390px 移动端三页无横向溢出；0 控制台错误。
+- 静态快照 `reports/dashboard.html` 重生成；本地 8765 看板重启为单一服务进程并验证 `/api/overview` 新字段生效。
+
 ## [Unreleased] — 2026-12-25 — 本地目标配置确认
 
 ### Changed（本地 ignored 配置，不入库）
