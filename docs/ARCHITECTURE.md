@@ -67,8 +67,8 @@ fund_platform/
 │   ├── ledger.py                 # 交易账本：流水校验/重放、有效持仓、最近记录与撤销
 │   ├── dca.py                    # 定投计划：CRUD、交易日判定、到期自动写入在途流水
 │   ├── strategy.py               # 逐只策略：角色、慢网格锚点/三档、风险预算、锚点复核/重设、what-if、触发词表（v0.14：ma_below/drawdown_below/rebound_above）
-│   ├── dossier.py                # 单只基金研究证据包（v0.14）：净值/均线/回撤/波动/相关性/估值快照/当前策略与触发 → Markdown
-│   ├── lint.py                   # 策略配置静态检查（v0.14）：规则族/证据/失效条件/重复触发/预算/同质化/证据过期
+│   ├── dossier.py                # 单只基金研究证据包（v0.14）：净值/均线/回撤/波动/相关性/估值快照/当前策略与触发 → Markdown；v0.14.1 份额/成本统一取有效持仓并写明预算与执行口径
+│   ├── lint.py                   # 策略配置静态检查（v0.14）：规则族/证据/失效条件/重复触发/预算/同质化/证据过期；v0.14.1 新增 L12 总成本预算校验（CLI 传 DB 取有效成本）
 │   ├── analytics.py              # 组合分析：当前持仓回溯曲线、收益风险指标、集中度、账本 XIRR、四维体检
 │   ├── status.py                 # 数据状态：净值/估值新鲜度、任务/报告/待确认/备份状态与问题列表
 │   ├── backup.py                 # 备份与恢复：SQLite 一致性快照 + 配置 zip、manifest 校验、pre-restore
@@ -92,7 +92,7 @@ fund_platform/
 ├── tests/
 │   ├── test_core.py              # 离线单元测试（核心逻辑）
 │   ├── test_trigger_events.py    # 触发事件回补/去重（v0.13.2 补充）
-│   ├── test_v014.py              # v0.14.0 新增测试（触发词表扩展/迁移/lint/dossier 20 例）
+│   ├── test_v014.py              # v0.14.0 新增测试（触发词表扩展/迁移/lint/dossier 23 例，含 v0.14.1 L12 与有效持仓口径回归）
 │   └── test_v012.py              # v0.12 新增测试（分析/状态/备份/策略 what-if/网格上限 18 个用例）
 ├── scripts/
 │   ├── daily.bat                 # 每日任务入口（python -m backend daily）
@@ -198,7 +198,7 @@ fund_platform/
 
 - **自下而上优先**：每只基金在 `strategy.funds[code]` 中可写 `strategy / profile / thesis / indicators / buy_rule / sell_rule / exit_rule / budget_yuan / max_weight / triggers`；组合大类和 `category_targets` 只作为风险提示与再平衡参考，不再把单只基金预算清零。`rules.rule_grid` 只受估值与止盈冲突约束；`max_weight` 仅由独立仓位提醒使用，不阻断网格或自定义买入。
 - **触发引擎**：`_evaluate_trigger(s)` 支持 `nav_below`（回踩/跌破）、`nav_above`（站上）、`ma_above`（连续 `days` 日收盘价不低于 `ma` 日均线）。采用穿越/首次达标语义：静态净值条件只在穿越当天触发；均线条件只在连续站稳天数恰好等于 `days` 的当天触发，之后显示“已站稳（不追）”；避免每日重复建议。触发输出包含当前净值、参考位、距离、原始金额、预算约束后金额、`budget_blocked / budget_limited` 状态。
-- **预算与上限（v0.13.2）**：只有显式配置 `budget_yuan` 时才按持仓成本占用预算（`budget_basis="cost"`）；未配置时 `strategy_budget_yuan=None`、`budget_basis="none"`、`budget_remaining_yuan=None`，不再用 `max_weight` 推导预算，买入触发不因仓位上限被截断或阻断。同基金 A/C 合并权重超过 `max_weight` 时只输出独立 `position_alert`（当前仓位、上限、超出权重与参考金额），不覆盖主动作、不自动卖出、也不等于减仓指令。
+- **预算与上限（v0.13.2 / v0.14.1）**：只有显式配置 `budget_yuan` 时才按持仓成本占用预算（`budget_basis="cost"`）；未配置时 `strategy_budget_yuan=None`、`budget_basis="none"`、`budget_remaining_yuan=None`，不再用 `max_weight` 推导预算，买入触发不因仓位上限被截断或阻断。`budget_yuan` 是**总成本预算**（已占用 = 叠加账本流水后的有效持仓成本，不是新增资金），只想新增 N 元应设为“当前有效成本 + N”；`lint` L12 用同一口径检查（`budget_yuan ≤ 成本` 报 error，剩余 < 买入合计报 warn）。同基金 A/C 合并权重超过 `max_weight` 时只输出独立 `position_alert`（当前仓位、上限、超出权重与参考金额），不覆盖主动作、不自动卖出、也不等于减仓指令。
 - **分角色落地**：`active` 先判断自定义卖/买触发，再看深回撤复核，最后是等待策略触发/季度复核；超上限只做独立提醒，不再插到最前面覆盖计划。`core_value / grid / gold` 有网格预算时保留慢网格；自定义卖出不覆盖网格卖出，自定义买入可覆盖持有/估值定投/暂停。`watch` 支持自定义买入触发（补至上限）。`bond` / `dca_limited` 仍不设网格，限购 QDII 只定投。
 - **展示**：策略卡显示策略预算/已用/剩余、触发条件 chip（买/卖、参考位、金额、状态、预算限制），并提供 `<details>` 展示基金画像、持仓逻辑、观察指标、买入/加仓、止盈/减仓、退出规则；日报也输出预算与剩余，并说明自定义触发口径。
 

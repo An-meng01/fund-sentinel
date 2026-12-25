@@ -218,7 +218,7 @@ def main(argv: list[str] | None = None) -> int:
         if cmd == "lint":
             from .lint import format_lint, lint_strategies, lint_summary
 
-            items = lint_strategies(cfg)
+            items = lint_strategies(cfg, db=db)
             if args.json:
                 print(json.dumps({"summary": lint_summary(items), "items": items}, ensure_ascii=False, indent=2))
             else:

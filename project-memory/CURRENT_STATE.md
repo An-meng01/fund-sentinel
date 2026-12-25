@@ -1,7 +1,7 @@
 # 当前项目状态（CURRENT_STATE）
 
 > 最后更新：2026-12-25
-> 对应最新版本：v0.13.2 + 前端体验优化与策略触发事件回补（网格买卖时机、基金类型/操作筛选、详情返回恢复、统一基金类型；新增 `strategy_trigger_event` 表并回补最近 90 天触发日，漏看后显示“历史触发、不追”；83 个离线测试）；此前为 v0.13.2 仓位上限仅提醒 + 显式预算口径（75 个测试）、v0.13.1 单只基金投资规划（72 个测试）。
+> 对应最新版本：v0.14.1（试点评审修补：dossier 份额/成本统一取有效持仓 + 预算/执行口径说明；lint 新增 L12 按有效成本校验 `budget_yuan`；106 个离线测试）。基础为 v0.14.0（触发词表扩展、策略研究字段、lint L01–L11、dossier 证据包；104 测试）；此前 v0.13.2 + 前端体验优化 + 策略触发事件回补（83 测试）。
 > 维护要求：每次任务完成后更新本节状态、验证结果与最新提交。
 
 ## 1. 项目基本信息
@@ -14,7 +14,7 @@
 | Git 用户 | `An-meng01` / 邮箱见 git config |
 | Python | Python 3.13.16（要求 ≥ 3.10） |
 | 唯一第三方依赖 | `PyYAML>=6.0` |
-| 版本号 | `backend/__init__.py: __version__ = "0.13.2"`；`pyproject.toml` 动态读取该值（单一来源） |
+| 版本号 | `backend/__init__.py: __version__ = "0.14.1"`；`pyproject.toml` 动态读取该值（单一来源） |
 | 入口命令 | `python -m backend <command>`（`pip install -e .` 后另有 `fundmon` 控制台脚本） |
 | 前端入口 | `frontend/index.html` + `styles.css` + `app.js`（`backend/dashboard.py` 渲染时内联为单文件；`backend/web.py` 提供 HTTP 服务） |
 | 后端目录 | `backend/`（原 `fundmon/` 已整体迁移，旧目录已不存在） |
@@ -41,12 +41,12 @@
 
 大类占比（本机 2026-12-25 快照）：`category_targets` 已按用户 2026-12-25 确认更新为 债券 49.21%（含独立债基安全垫，金额仅本地）、宽基与价值 18.29%、海外 QDII 18.96%、行业主题 6.77%、黄金 6.77%；同时将 023918 自由现金流、022720 港股通央企红利从行业主题归入“宽基与价值”，两类汇总口径与目标一致。当前债券接近目标带、海外接近均衡，行业主题仍超配，宽基与价值、黄金仍低配；具体金额与占比见本地日报/看板。
 
-当前真实策略快照（2026-12-24 净值，v0.13.2 + 事件回补）：33 只基金均有逐只策略建议；`max_weight` 对所有角色只产生独立 `position_alert`，不覆盖主结论、不自动减仓、不阻断/截断买入；未配置 `budget_yuan` 的基金 `budget_basis="none"`；018957 主结论为“按计划等待触发”；3 只限购 QDII 为 `dca_limited` 且无网格；主动基金不网格。动作分布/金额/预算以实时看板为准，不写入仓库文档。真实库本轮仅新增事件表与 48 条触发事件（回补前已备份 `backups/fund-sentinel-20261225-141953.zip`），未改净值/交易/信号。
+当前真实策略快照（2026-12-24 净值，v0.14.1）：33 只基金均有逐只策略建议；`max_weight` 对所有角色只产生独立 `position_alert`，不覆盖主结论、不自动减仓、不阻断/截断买入；未配置 `budget_yuan` 的基金 `budget_basis="none"`；**`budget_yuan` 是总持仓成本预算（已占用 = 叠加流水后的有效持仓成本，不是新增资金），lint L12 会拦截 `budget_yuan ≤ 有效成本`（买入全被拦截，error）与剩余预算不足买入合计（warn）**；`dossier` 证据包第 1 节统一使用有效持仓份额/成本，第 5 节写明预算口径与“label/buy_rule/review_triggers 不参与执行、人工闸门不能写进 trigger”的执行口径。018957 中航机遇领航混合C 主结论为“按计划等待触发”；3 只限购 QDII 为 `dca_limited` 且无网格；主动基金不网格。动作分布/金额/预算以实时看板为准，不写入仓库文档。真实配置 `python -m backend lint` 为 error 0 / warn 101（L11 同质化 16/19 用 `nav_above`）；`dossier --all` 已重新生成 33 份证据包（`reports/` 忽略）；真实库本轮未改净值/交易/信号。
 
 ## 3. 架构与文档现状（v0.13.2 + 前端体验优化 + 策略触发事件回补）
 
 - `AGENTS.md`：用户提供的完整项目开发规范 + 本项目文档/目录地图。
-- `docs/`：`PRODUCT.md`、`ARCHITECTURE.md`、`DATABASE.md`、`API.md`、`DECISIONS.md`（D001–D023：D018 逐只策略 2.0、D019 ZFundPilot 借鉴与 v0.12 取舍、D020 基金详情页、D021 单只基金投资规划、D022 仓位上限降级、D023 策略触发事件落库/回补与飞书推送规划）、`ROADMAP.md`（v0.13.2 已完成，回测顺延 v0.14、资金规划顺延 v0.15）、`ARCHITECTURE_REVIEW.md`（含 v0.10 复查）。
+- `docs/`：`PRODUCT.md`、`ARCHITECTURE.md`、`DATABASE.md`、`API.md`、`DECISIONS.md`（D001–D025：D018 逐只策略 2.0、D019 ZFundPilot 借鉴与 v0.12 取舍、D020 基金详情页、D021 单只基金投资规划、D022 仓位上限降级、D023 策略触发事件落库/回补与飞书推送规划、D024 v0.14.0 策略研究基础设施、D025 v0.14.1 预算口径 lint L12 与 dossier 有效持仓/口径）、`ROADMAP.md`（v0.14.0/v0.14.1 已完成，下一步 v0.15 回测闸门/PE 历史分位/前向跟踪）、`ARCHITECTURE_REVIEW.md`（含 v0.10 复查）。
 - `project-memory/`：本文件、`TASKS.md`、`CHANGELOG.md`、`HANDOFF.md`。
 - 代码结构（v0.9 新增策略与定投两个领域模块，v0.11 扩展策略引擎）：
   - `backend/ledger.py`：交易账本唯一实现（流水重放、有效持仓、移动加权成本、在途、已实现盈亏、校验、软删除撤销）；v0.10 新增 `_resolve_pending_buys / _resolved_replay`：昨日及更早未确认买入按申请日或下一交易日首个有效净值动态确认份额，手动确认优先且不重复计，支持外扣法 `fee_rate`。

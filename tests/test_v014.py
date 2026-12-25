@@ -27,6 +27,7 @@ from backend.dossier import (  # noqa: E402
     write_dossier,
 )
 from backend.lint import format_lint, lint_strategies, lint_summary  # noqa: E402
+from backend.ledger import add_transaction  # noqa: E402
 from backend.strategy import (  # noqa: E402
     _evaluate_trigger,
     _trigger_events_in_series,
@@ -432,6 +433,52 @@ class TestLint(unittest.TestCase):
         items = lint_strategies(cfg, today="2026-12-25")
         self.assertIn("L09", [i["code"] for i in items if i["fund"] == "AAA"])
 
+    def test_l12_budget_is_total_cost_budget_and_uses_effective_cost(self):
+        holdings = [{"code": "AAA", "name": "测试混合A", "category": "a_satellite", "shares": 100, "cost": 100}]
+
+        def fund(budget):
+            return {
+                "AAA": {
+                    "role": "active",
+                    "budget_yuan": budget,
+                    "rule_family": "trend_confirm",
+                    "as_of": "2026-12-01",
+                    "evidence": ["测试证据"],
+                    "invalidation": ["测试失效"],
+                    "triggers": [{"side": "buy", "kind": "ma_above", "ma": 20, "days": 3, "amount_yuan": 100}],
+                }
+            }
+
+        # budget <= 成本：全部买入被拦截 → error
+        cfg = self._cfg(holdings, fund(50))
+        l12 = [i for i in lint_strategies(cfg, today="2026-12-25") if i["code"] == "L12"]
+        self.assertEqual(l12[0]["level"], "error")
+        self.assertIn("总成本预算", l12[0]["message"])
+        self.assertIn("剩余预算 0", l12[0]["message"])
+
+        # 剩余预算不足 buy_sum：部分被截断 → warn
+        cfg = self._cfg(holdings, fund(150))
+        l12 = [i for i in lint_strategies(cfg, today="2026-12-25") if i["code"] == "L12"]
+        self.assertEqual(l12[0]["level"], "warn")
+        self.assertIn("剩余预算 50.00", l12[0]["message"])
+
+        # 账本流水把有效成本从 100 抬到 200：budget=150 按原始成本看只是 warn，按有效成本应升级为 error
+        cfg = self._cfg(holdings, fund(150))
+        raw_items = lint_strategies(cfg, today="2026-12-25")
+        self.assertEqual(next(i for i in raw_items if i["code"] == "L12")["level"], "warn")
+        db = Database(cfg.db_path)
+        try:
+            add_transaction(
+                db, cfg,
+                {"code": "AAA", "kind": "buy", "date": "2026-09-01", "amount": 100, "shares": 100, "price": 1.0},
+                today="2026-09-02",
+            )
+            l12 = [i for i in lint_strategies(cfg, today="2026-12-25", db=db) if i["code"] == "L12"]
+            self.assertEqual(l12[0]["level"], "error")
+            self.assertIn("当前有效持仓成本 200.00", l12[0]["message"])
+        finally:
+            db.close()
+
 
 class TestDossier(unittest.TestCase):
     def setUp(self):
@@ -548,6 +595,26 @@ class TestDossier(unittest.TestCase):
     def test_unknown_code_raises(self):
         with self.assertRaises(DossierError):
             build_dossier(self.db, self.cfg, "NOPE", today="2026-12-25")
+
+    def test_dossier_uses_effective_holding_and_documents_budget_and_gate_semantics(self):
+        add_transaction(
+            self.db, self.cfg,
+            {"code": "EV", "kind": "buy", "date": "2026-09-01", "amount": 100, "shares": 100, "price": 1.0},
+            today="2026-09-02",
+        )
+        d = build_dossier(self.db, self.cfg, "EV", today="2026-12-25")
+        # 原始持仓 100 份 / 成本 100；叠加一笔买入后有效持仓 200 份 / 成本 200，盈亏口径必须一致
+        self.assertEqual(d["holding"]["shares"], 200.0)
+        self.assertEqual(d["holding"]["cost"], 200.0)
+        self.assertAlmostEqual(
+            d["holding"]["market_value"] - d["holding"]["cost"], d["holding"]["pnl"], places=2
+        )
+        md = render_dossier_markdown(d)
+        for kw in ("预算口径", "总持仓成本预算", "执行口径", "不参与触发判断", "人工闸门"):
+            self.assertIn(kw, md)
+        # 未配置 budget_yuan 时不再显示容易误读的“已占用 市值”行
+        d2 = build_dossier(self.db, self.cfg, "EV2", today="2026-12-25")
+        self.assertIn("未配置 budget_yuan", render_dossier_markdown(d2))
 
 
 if __name__ == "__main__":

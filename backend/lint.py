@@ -1,14 +1,17 @@
 """策略配置静态检查（lint）：在 config.py 的类型/取值校验之外，检查策略是否“可研究、可复核、不自相矛盾”。
 
-只读取配置，不连数据库、不改任何文件。输出 items 列表：
-    {"level": "error"|"warn"|"info", "code": "L02", "fund": "018957"|None, "message": "..."}
+只读取配置；传入 db 时会叠加账本流水计算有效持仓成本，用于预算检查（不修改任何文件）。
+输出 items 列表：
+    {"level": "error"|"warn"|"info", "code": "L02"|..., "fund": "018957"|None, "message": "..."}
 error 表示策略配置存在逻辑错误（应当修复），warn 表示研究/纪律缺口（不阻断看板，但应补齐）。
 """
 from __future__ import annotations
 
 from datetime import date
 
+from .calc import effective_holdings
 from .config import Config
+from .db import Database
 from .strategy import _trigger_key, holding_role
 
 _LEVEL_ICON = {"error": "✗", "warn": "!", "info": "✓"}
@@ -19,14 +22,21 @@ def _item(level: str, code: str, message: str, fund: str | None = None) -> dict:
     return {"level": level, "code": code, "fund": fund, "message": message}
 
 
-def lint_strategies(cfg: Config, today: str | None = None) -> list[dict]:
-    """对 strategy.yaml 中每只基金的策略做静态检查，返回问题列表（无问题时返回一条 info）。"""
+def lint_strategies(cfg: Config, today: str | None = None, db: Database | None = None) -> list[dict]:
+    """对 strategy.yaml 中每只基金的策略做静态检查，返回问题列表（无问题时返回一条 info）。
+
+    db 可选：传入后用叠加账本流水后的有效持仓成本检查预算（与 strategy.build_strategies 口径一致）；
+    不传则退回 funds.yaml 的原始成本。
+    """
     funds = cfg.strategy.get("funds") or {}
     if not isinstance(funds, dict):
         return [_item("error", "L01", "strategy.yaml funds 不是映射")]
     hmap = cfg.holding_map()
     today = today or date.today().isoformat()
     review_days = int(cfg.strategy.get("review_days") or 180)
+    eff_cost: dict[str, float] | None = None
+    if db is not None:
+        eff_cost = {h.code: round(float(h.cost or 0.0), 2) for h in effective_holdings(db, cfg)}
     items: list[dict] = []
     custom_codes: list[str] = []
     kind_counts: dict[str, int] = {}
@@ -72,6 +82,32 @@ def lint_strategies(cfg: Config, today: str | None = None) -> list[dict]:
             items.append(
                 _item("warn", "L06", f"买入触发金额合计 {buy_sum:,.0f} 元 > 策略预算 {float(spec['budget_yuan']):,.0f} 元", code)
             )
+        # L12 预算口径：budget_yuan 是总成本预算，已占用 = 当前有效持仓成本；剩余 = budget_yuan − 成本。
+        # 只比较 buy_sum 与 budget_yuan 会漏掉“预算小于已有成本 → 剩余 0、买入全被拦截”的配置。
+        if spec.get("budget_yuan") is not None and buy_sum > 0 and code in hmap:
+            budget = float(spec["budget_yuan"])
+            cost = eff_cost.get(code) if eff_cost is not None else float(hmap[code].cost or 0.0)
+            cost = round(float(cost or 0.0), 2)
+            remaining = round(max(0.0, budget - cost), 2)
+            if remaining <= 1e-6:
+                items.append(
+                    _item(
+                        "error",
+                        "L12",
+                        f"budget_yuan={budget:,.2f} ≤ 当前有效持仓成本 {cost:,.2f} 元，剩余预算 0：全部买入触发会被预算拦截。"
+                        f"budget_yuan 是总成本预算而非新增资金；只想新增 N 元应设为 {cost + buy_sum:,.2f}（=成本+{buy_sum:,.2f}），或删除 budget_yuan",
+                        code,
+                    )
+                )
+            elif remaining + 1e-6 < buy_sum:
+                items.append(
+                    _item(
+                        "warn",
+                        "L12",
+                        f"剩余预算 {remaining:,.2f} 元（budget_yuan {budget:,.2f} − 持仓成本 {cost:,.2f}）< 买入触发合计 {buy_sum:,.2f} 元：部分买入触发会被截断/拦截",
+                        code,
+                    )
+                )
         # L07 角色与网格是否匹配
         role = holding_role(cfg, hmap[code]) if code in hmap else str(spec.get("role") or "")
         grid_budget = float(spec.get("grid_budget") or 0.0)

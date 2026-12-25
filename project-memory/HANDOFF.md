@@ -2,7 +2,13 @@
 
 > 用途：新会话 / 下一个 AI 从这里快速接手，不必回读历史对话。
 > 最后更新：2026-12-25
-> 交接时仓库状态：v0.13.2 + 前端体验优化 + 策略触发事件回补（`strategy_trigger_event` 表、最近 90 天历史回补、策略卡/详情页触发记录；83 个离线测试；最新提交见 `git log --oneline -5`；`AGENTS.md` 用户既有改动与未跟踪 `FRONTEND_DESIGN_REFERENCE.md`、`ZFUNDPILOT_REFERENCE.md` 勿提交勿回退）。此前 v0.13.2 仓位上限仅提醒 + 显式预算口径 + 网格同步、v0.13.1 单只基金投资规划 + 均线/触发价可视化、v0.13.0 基金详情页、v0.12.0 组合分析/体检 + 数据状态 + 备份恢复 + 策略 what-if + 前端源拆分与分析页、v0.11.0 逐只策略 2.0、v0.10.1 技术审计修复、v0.10 自动确认 + 费率 + 顶部多展示页。
+> 交接时仓库状态：v0.14.1（试点评审修补：dossier 统一有效持仓并写明预算/执行口径；lint 新增 L12 按有效成本校验 `budget_yuan`；106 个离线测试；真实配置 lint error 0 / warn 101；33 份证据包已重生成；`AGENTS.md` 已提交、未跟踪参考文件已删除，工作区干净）。基础为 v0.14.0（触发词表扩展 `ma_below/drawdown_below/rebound_above`、研究字段 `rule_family/evidence/invalidation/review_triggers/as_of`、lint L01–L11、dossier 证据包）；此前 v0.13.2 + 前端体验优化 + 策略触发事件回补（83 测试）。
+
+## 0. 最新更新（2026-12-25 v0.14.1 试点评审修补）
+
+- **触发背景**：018957 中航机遇领航混合C 外部 AI 试点方案严格评审不通过：① `budget_yuan: 200` 按系统“总成本预算”口径被已有有效持仓成本占满，两条买入触发全部 `budget_blocked`（金额 0），而 lint 只比买入合计与 budget_yuan；② 证据包份额/成本用原始 `funds.yaml`、市值/浮亏用有效持仓，导致 `市值 − 成本 ≠ 浮亏`；③ `label/buy_rule/review_triggers` 不参与执行、系统无“人工闸门”字段，试点把“Q4季报确认后买入”写进文案却交给纯均线触发。
+- **已完成**：`dossier.py` 第 1 节份额/成本/在途改用 `portfolio_snapshot` 有效持仓；第 5 节写明预算口径（总成本预算、`成本+N`、卖出释放预算）与执行口径（人工闸门不能写进 trigger，确认前不配置对应触发），未配置 `budget_yuan` 时不算“已占用”；研究者待填增加人工闸门一问。`lint.py` 新增 L12（`lint_strategies(cfg, today=None, db=None)`，CLI 传 DB）：`budget_yuan ≤ 有效成本` → error（全部买入被拦截，提示改为“成本+买入合计”或删除预算），剩余 < 买入合计 → warn；不传 DB 退回原始成本保持兼容。版本 `0.14.0 → 0.14.1`；`tests/test_v014.py` 新增 2 例（总 106 通过）；真实 lint 仍 0 error / 101 warn；`dossier --all` 已重生成；D025、API/ARCHITECTURE/PRODUCT/ROADMAP/README/CHANGELOG/CURRENT_STATE/TASKS 同步。真实 `config/strategy.yaml` 未改。
+- **下一步**：用重生成的 `reports/dossiers/018957-中航机遇领航混合C.md` 重开外部 AI 试点（建议：Q4 季报前只配卖出端或买入触发延迟到季报确认后再写入；若保留买入端，`budget_yuan` 设为有效成本+200 或删除；`nav_above 4.0267` 改动态 `ma_above ma=250 days=1`）；产出先跑 `python -m backend lint` 与内存回放，确认后才写入真实配置。
 
 ## 1. 一句话现状
 

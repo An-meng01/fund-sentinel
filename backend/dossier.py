@@ -254,6 +254,9 @@ def build_dossier(db: Database, cfg: Config, code: str, today: str | None = None
     today = today or date.today().isoformat()
     snap = portfolio_snapshot(db, cfg)
     pos = next((p for p in snap["positions"] if p.holding.code == code), None)
+    # 证据包必须使用叠加账本流水后的有效持仓（份额/成本/在途），不能混用 funds.yaml 原始值；
+    # 否则会出现“市值/浮亏按有效持仓、份额/成本按原始持仓”的自相矛盾。
+    eff = pos.holding if pos is not None else h
     strategies = build_strategies(db, cfg, snap, today=today)
     strat = next((s for s in strategies if s["code"] == code), None)
     if strat is None:
@@ -290,9 +293,9 @@ def build_dossier(db: Database, cfg: Config, code: str, today: str | None = None
         "strategy_name": strat.get("strategy_name"),
         "spec": spec,
         "holding": {
-            "shares": h.shares,
-            "cost": h.cost,
-            "in_transit": float(h.in_transit or 0.0),
+            "shares": eff.shares,
+            "cost": eff.cost,
+            "in_transit": float(eff.in_transit or 0.0),
             "note": h.note,
             "market_value": pos.market_value if pos else None,
             "pnl": pos.pnl if pos else None,
@@ -538,8 +541,26 @@ def render_dossier_markdown(d: dict[str, Any]) -> str:
             ["budget_yuan / grid_budget", f"{_money(spec.get('budget_yuan')) if spec.get('budget_yuan') is not None else '—'} / {_money(spec.get('grid_budget')) if spec.get('grid_budget') is not None else '0'}"],
             ["max_weight / grid_step", f"{_pct(spec.get('max_weight'), False) if spec.get('max_weight') is not None else '—'} / {_pct(spec.get('grid_step'), False) if spec.get('grid_step') is not None else '—'}"],
             ["定投计划", "；".join(f"{p['amount']:g} 元/{p['frequency']}（{'启用' if p.get('enabled') else '停用'}）" for p in (cur.get("dca_plans") or [])) or "无"],
-            ["策略预算 / 已占用 / 剩余", f"{_money(cur.get('budget_yuan'))} / {_money(cur.get('budget_used_yuan'))} / {_money(cur.get('budget_remaining_yuan'))}"],
+            [
+                "策略预算 / 已占用 / 剩余",
+                (
+                    f"{_money(cur.get('budget_yuan'))} / {_money(cur.get('budget_used_yuan'))} / {_money(cur.get('budget_remaining_yuan'))}"
+                    if spec.get("budget_yuan") is not None
+                    else "未配置 budget_yuan（按触发金额执行，不设预算阻断）"
+                ),
+            ],
         ],
+    )
+    lines.append("")
+    lines.append(
+        "> **预算口径**：`budget_yuan` 是**总持仓成本预算**，已占用 = 当前有效持仓成本（证据包第 1 节）；"
+        "买入触发会被剩余预算（`budget_yuan − 当前有效成本`）截断或拦截，**不是新增可投金额**。"
+        "只想新增 N 元时，应设 `budget_yuan = 当前有效成本 + N`（且卖出会降低成本、重新释放预算；系统没有“只执行一次”语义）。"
+    )
+    lines.append(
+        "> **执行口径**：`label` / `buy_rule` / `sell_rule` / `review_triggers` 只是文字备注，**不参与触发判断**；"
+        "系统只按 `triggers` 的 `kind` 与参数执行。依赖人工确认（如“等季报出来再买”）的条件无法写进触发条件，"
+        "严谨做法是在确认前**不要配置对应触发**，或明确把它当提醒并接受自动触发风险。"
     )
     lines.append("")
     triggers = cur.get("triggers") or []
@@ -635,9 +656,10 @@ def render_dossier_markdown(d: dict[str, Any]) -> str:
     lines.append("改策略前请回答（写在 evidence / invalidation 里）：")
     lines.append("")
     lines.append("1. 这条规则族为什么适合这只基金（行业景气、政策投入、估值、波动、角色）？反方证据是什么？")
-    lines.append("2. 触发参数（nav / ma / lookback / pct / 金额）是怎么算出来的？情景测算：触发后仓位、预算、回撤各是多少？")
-    lines.append("3. 什么情况下承认逻辑错了并退出（失效条件）？")
-    lines.append("4. 历史上本地净值回测（v0.15 接入）之前，哪些结论只是推测？")
+    lines.append("2. 触发参数（nav / ma / lookback / pct / 金额）是怎么算出来的？情景测算：触发后仓位、预算、回撤各是多少？若设置 budget_yuan，注意它是总成本预算（只想新增 N 元设为“当前有效成本 + N”，并确认剩余预算覆盖买入触发）。")
+    lines.append("3. 哪些条件其实是人工闸门（如“等季报确认”）？系统没有人工确认字段，触发满足即执行；这类条件不能只写在 label / buy_rule 里。")
+    lines.append("4. 什么情况下承认逻辑错了并退出（失效条件）？")
+    lines.append("5. 历史上本地净值回测（v0.15 接入）之前，哪些结论只是推测？")
     lines.append("")
     return "\n".join(lines)
 

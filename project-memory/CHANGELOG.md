@@ -3,6 +3,27 @@
 > 格式参考 Keep a Changelog；按版本倒序记录。提交哈希以 `git log` 为准。
 > 更新日期：2026-12-25
 
+## [0.14.1] — 2026-12-25 — 试点评审修补：dossier 有效持仓与口径说明 + lint L12 预算校验
+
+### Fixed
+
+- **`dossier.py` 持仓口径统一**：证据包第 1 节份额/成本/在途改为取叠加账本流水后的有效持仓（与市值/浮亏/收益率同源），修复同一行出现 `市值 − 成本 ≠ 浮亏` 的自相矛盾；未配置 `budget_yuan` 时不再展示易误读的“已占用 = 市值”。
+- **dossier 口径说明**：第 5 节新增“预算口径”（`budget_yuan` 是总成本预算，不是新增资金；只想新增 N 元设为“当前有效成本 + N”；卖出会释放预算）与“执行口径”（`label/buy_rule/review_triggers` 不参与执行，系统没有人工闸门字段，人工确认前不要配置对应触发）；研究者待填问题同步增加人工闸门一问。
+
+### Added
+
+- **`lint.py` L12（CLI 传 DB）**：`lint_strategies(cfg, today=None, db=None)`；按叠加流水后的有效持仓成本计算剩余预算，`budget_yuan ≤ 当前有效持仓成本` 报 error（全部买入触发被预算拦截，并提示应设为“成本 + 买入合计”或删除预算），剩余预算 < 买入触发合计报 warn（部分触发被截断）；不传 DB 时退回 `funds.yaml` 原始成本，向后兼容。
+- **测试**：`tests/test_v014.py` 新增 2 例（L12 有效成本/截断告警、dossier 有效持仓与口径文案回归），离线测试 104 → 106 例通过。
+
+### Changed
+
+- `backend/__init__.py` 版本 `0.14.0 → 0.14.1`；`config/strategy.example.yaml` 预算注释改为“总持仓成本预算”；同步 `docs/{API,ARCHITECTURE,PRODUCT,ROADMAP,DECISIONS(D025)}`、`README.md` 与四件套。
+- 真实配置未改；33 份证据包已重新生成（`reports/` 已忽略）；真实配置 `python -m backend lint` 仍为 error 0 / warn 101；018957 中航机遇领航混合C 试点方案中的 `budget_yuan: 200` 现已可被 L12 拦截。
+
+### Verified
+
+- `python -m unittest discover -s tests -q`：106 例通过；`python -m backend lint`：error 0 / warn 101；`python -m backend dossier --all` 成功；018957 证据包显示有效份额/成本一致（本地查看，不写入仓库）且含预算/执行口径说明。
+
 ## [0.14.0] — 2026-12-25 — 策略研究基础设施：触发词表扩展 + 证据/失效/复核字段 + lint + dossier
 
 ### Added
