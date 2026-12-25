@@ -269,7 +269,7 @@
   - 前端：策略卡新增 `trigger-event-hint`；详情自定义触发卡新增 `fd-trigger-event` 历史触发提示；详情右栏“计划、信号与记录”新增“策略触发记录（最近 5 条）”。
   - 版本号不提升（仍为 v0.13.2，记 Unreleased）；新增 `tests/test_trigger_events.py` 7 例，离线测试总数 83 例。
 - **飞书推送规划（本轮不实现发信）**：
-  - 复用 `notify.py` 现有飞书自定义机器人 webhook，但推送对象从“仅 `signal` 表”扩展为“规则信号 digest + 新增策略触发事件 digest”；建议配置开关 `notify.enabled / webhook / secret(可选签名) / push_strategy_events / push_sides: [buy, sell]`，webhook 只放本地忽略的 `config/settings.yaml`，不写日志、文档、仓库。
+  - 复用 `notify.py` 现有飞书自定义机器人 webhook，但推送对象从“仅 `signal` 表”扩展为“规则信号 digest + 新增策略触发事件 digest”；建议配置开关 `notify.enabled / push_strategy_events / push_sides: [buy, sell]`（非敏感项可留 `settings.yaml`）。**已核实 `config/settings.yaml` 当前被 Git 跟踪且未被忽略**，真实的 webhook 与签名 secret 不得写入该文件；实现时优先读取环境变量 `FUND_SENTINEL_FEISHU_WEBHOOK` / `FUND_SENTINEL_FEISHU_SECRET`，或读取加入 `.gitignore` 的 `config/notify.local.yaml`，不写日志、文档、仓库，并补 Webhook 泄露检测。
   - 给事件表补迁移字段 `notified_at / notify_status / notify_error`；`daily` 在 `update → dca → check → sync_trigger_events` 后执行推送，只发送“尚未发送且触发日等于该基金最新净值日”的事件（即最新净值刚确认的触发），按日合并为一条飞书消息；发送成功回写 `notified_at`，失败保留待重试但不重复轰炸。
   - 若事件触发日早于最新净值日（电脑休眠多日、一次补到多日净值），视为历史回补，**不推送买入指令**，仅在日报/看板标明“补记历史触发”；避免把过期买点当实时信号。
   - 运行可靠性：把 `FundSentinel` 计划任务改为“错过后尽快补跑”（`StartWhenAvailable`），并考虑净值未出时的重试/次日补推；提供 `--dry-run` 与 mock 测试验证消息、去重与失败重试。

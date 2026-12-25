@@ -240,22 +240,9 @@ python -m backend daily
 
 ## 5. 推送配置（飞书机器人）
 
-1. 飞书群 → 设置 → 群机器人 → 添加"自定义机器人" → 复制 Webhook 地址；
-2. 编辑 `config/settings.yaml`：
+> **当前尚未启用推送，不要把真实 Webhook 写入被 Git 跟踪的 `config/settings.yaml`。** 现有 `notify.py` 只支持规则引擎 `signal`（估值定投/网格/止盈/再平衡/仓位上限等），**不包含自定义策略触发事件**（如“站上 MA20 站稳 3 日”）；事件表已落库，飞书策略事件推送及安全密钥读取（环境变量 `FUND_SENTINEL_FEISHU_WEBHOOK` / `FUND_SENTINEL_FEISHU_SECRET` 或未入库的 `config/notify.local.yaml`）见 `docs/DECISIONS.md` D023，待后续实现。
 
-```yaml
-notify:
-  enabled: true
-  channel: feishu
-  webhook: "https://open.feishu.cn/open-apis/bot/v2/hook/xxxxxxxx"
-  send_when_no_signal: false   # 无信号是否也推送（默认否，只在有触发时提醒）
-```
-
-3. 测试：`python -m backend push`。
-
-> 当前推送只包含规则引擎 `signal`（估值定投/网格/止盈/再平衡/仓位上限等），**暂不包含自定义策略触发事件**（如“站上 MA20 站稳 3 日”）；事件表已落库，飞书策略事件推送设计见 `docs/DECISIONS.md` D023，待后续实现。
-
-> 安全提示：webhook 相当于发消息的钥匙，入库/截图时请打码。`settings.yaml` 里的 webhook 默认为空。
+> 安全提示：`config/settings.yaml` 当前被 Git 跟踪且未被 `.gitignore` 忽略，截图或提交时务必确认 webhook 为空；`notify.enabled` 现为 `false`。后续实现飞书推送时，非敏感开关留在 `settings.yaml`，密钥只从环境变量或本地忽略文件读取，不写日志、文档、仓库。
 
 ---
 
