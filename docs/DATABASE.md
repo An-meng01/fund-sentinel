@@ -3,7 +3,7 @@
 > 引擎：SQLite 3（Python 标准库 `sqlite3`）
 > 默认路径：`data/fundmon.db`（可在 `config/settings.yaml` 的 `paths.database` 覆盖；已 `.gitignore`）
 > 唯一访问层：`backend/db.py`（其他模块不得自行拼 SQL 直连）
-> 更新日期：2026-12-24
+> 更新日期：2026-12-25
 
 ## 1. 表总览
 
@@ -17,6 +17,7 @@
 | `txn` | `id` 自增；索引 `(code, date)` | 交易流水账本（买入/卖出/分红/红利再投/在途确认与撤销） | `ledger.add_transaction` → `insert_txn`；`ledger.void_transaction` → `void_txn` |
 | `dca_plan` | `id` 自增；索引 `(code)` | 定投计划（金额、频率、起止、启用状态、下次生效日） | `backend/dca.py` → `insert_dca_plan / update_dca_plan` |
 | `dca_exec` | `id` 自增；`UNIQUE (plan_id, date)` | 定投到期执行记录（关联在途买入流水，防重复扣款） | `backend/dca.py:apply_due_plans` → `insert_dca_exec` |
+| `strategy_trigger_event` | `id` 自增；`UNIQUE (code, trigger_key, triggered_date)` | 逐只策略自定义触发条件的触发事件（如“站上 MA20 站稳 3 日”的确认日），用于历史回补与后续推送 | `strategy.sync_trigger_events` → `insert_trigger_events`（幂等） |
 
 期初持仓（`shares / cost / platform / in_transit / tracked_index ...`）与规则阈值**不存数据库**，分别来自 `config/funds.yaml` 和 `config/rules.yaml`，由 `backend/config.py` 加载为 `Holding` / dict。`config/funds.yaml` 作为**期初持仓基线**，交易流水不直接改写它；当前有效持仓 = 期初基线 + `txn` 表中未作废流水按 `(date, id)` 升序重放（`backend/ledger.py`）。这样既保留原始的配置可追溯，又能让多笔交易追加与撤销可回放。`txn` 表只存操作流水（不含个人配置快照），但 `data/*.db` 仍被 `.gitignore` 排除、不入库。
 
@@ -120,9 +121,29 @@ CREATE TABLE IF NOT EXISTS dca_exec (
     UNIQUE (plan_id, date)
 );
 CREATE INDEX IF NOT EXISTS idx_dca_exec_plan ON dca_exec(plan_id, date);
+
+CREATE TABLE IF NOT EXISTS strategy_trigger_event (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL,
+    trigger_key TEXT NOT NULL,
+    trigger_idx INTEGER NOT NULL DEFAULT 0,
+    side TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    ma INTEGER,
+    days INTEGER,
+    triggered_date TEXT NOT NULL,
+    nav REAL NOT NULL,
+    threshold_nav REAL,
+    raw_amount_yuan REAL NOT NULL DEFAULT 0,
+    ratio REAL,
+    created_at TEXT NOT NULL,
+    UNIQUE (code, trigger_key, triggered_date)
+);
+CREATE INDEX IF NOT EXISTS idx_trigger_event_code_date ON strategy_trigger_event(code, triggered_date);
 ```
 
-> 数据库初始化由 `Database.__init__` 执行 `executescript(SCHEMA)`，全部为 `IF NOT EXISTS`，可重复打开；`txn` 为 v0.8 新增表，`dca_plan / dca_exec` 为 v0.9 新增表，旧库首次打开时自动建表。v0.10 为 `txn` 增加 `fee_rate` 列，`Database._migrate()` 通过 `PRAGMA table_info(txn)` 检查并 `ALTER TABLE ADD COLUMN` 幂等补列（默认 0，不改写旧流水）；其余无破坏性迁移。
+> 数据库初始化由 `Database.__init__` 执行 `executescript(SCHEMA)`，全部为 `IF NOT EXISTS`，可重复打开；`txn` 为 v0.8 新增表，`dca_plan / dca_exec` 为 v0.9 新增表，`strategy_trigger_event` 为 2026-12-25 新增表，旧库首次打开时自动建表。v0.10 为 `txn` 增加 `fee_rate` 列，`Database._migrate()` 通过 `PRAGMA table_info(txn)` 检查并 `ALTER TABLE ADD COLUMN` 幂等补列（默认 0，不改写旧流水）；其余无破坏性迁移。`schema_migrations` 当前版本为 1、2、3。
 
 ## 3. 字段口径
 
@@ -256,11 +277,33 @@ CREATE INDEX IF NOT EXISTS idx_dca_exec_plan ON dca_exec(plan_id, date);
 - 交易日判定：优先使用 `nav` 表中已有净值日期（若库中已有任意净值）；初始空库退化为周一至周五。周末/非交易日跳过，不自动顺延。
 - 执行写入的流水计入 `txn`（在途与成本）；下一交易日净值入库后由账本自动按净值确认份额，若需按平台实际到账份额修正，可用「今日操作 → 在途确认」覆盖（手动确认优先，不会重复计份额）。
 
+### 3.8 `strategy_trigger_event` 策略自定义触发事件
+
+| 字段 | 类型 | 口径 |
+|---|---|---|
+| `id` | INTEGER | 自增主键 |
+| `code` | TEXT | 基金代码 |
+| `trigger_key` | TEXT | 条件稳定身份：`buy:ma_above:ma=20:days=3`、`buy:nav_below:nav=0.9500` 等；不随配置中触发条件排序变化，便于去重与事件归属 |
+| `trigger_idx` | INTEGER | 识别时该条件在 `strategy.yaml` 中的下标（仅作快照参考，不参与唯一约束） |
+| `side` / `kind` | TEXT | `buy` / `sell`；`ma_above` / `nav_above` / `nav_below` |
+| `label` | TEXT | 触发时配置的标签快照（后续改名不影响历史记录） |
+| `ma` / `days` | INTEGER | `ma_above` 的均线窗口与确认天数（如 20/3、60/5）；静态价位条件为 NULL |
+| `triggered_date` | TEXT | 触发确认日 `YYYY-MM-DD`（连续站上第 N 日的那个净值日；静态条件为穿越日） |
+| `nav` | REAL | 触发确认日单位净值 |
+| `threshold_nav` | REAL | 触发确认日的均线值或静态阈值 |
+| `raw_amount_yuan` | REAL | 配置的计划金额快照（卖出按比例配置时为 0） |
+| `ratio` | REAL | 卖出比例快照（无则 NULL） |
+| `created_at` | TEXT | 事件写入数据库的本地时间；与 `triggered_date` 可能相差数天，表示补记/回补 |
+
+- **唯一约束** `(code, trigger_key, triggered_date)` + `INSERT OR IGNORE`：同一基金同一条件同一次站稳周期只记一条；跌破均线后重新连续站稳 N 日，会产生新的 `triggered_date` 记录。
+- **历史回补**：`strategy.sync_trigger_events(db, cfg)` 扫描本地净值（最近 260 条），识别最近 `STRATEGY_EVENT_BACKFILL_DAYS = 90` 个自然日内的触发日并幂等写入；打开看板（`GET /api/overview`）、`write_dashboard_static`、`run_update`、`run_check`、`run_report` 都会调用。首次升级 / 长时间未跑任务后，也能补记“当时确实触发过”的日期。
+- **不重写动作语义**：只有触发日等于最新净值日（`is_today`）才视为当日触发，继续由 `build_strategies` 给出 `action_kind=buy/sell`；更早的触发只展示为“历史触发（已过当时买点，不追）”，不会伪装成今天可追的买入建议。`build_strategies` 本身仍为只读，仅读取事件并附加到 `triggers[].events/last_event` 与 `strategies[].trigger_events`。
+
 ## 4. 读写路径与事务
 
 | 操作 | 方法 | 说明 |
 |---|---|---|
-| 初始化 | `Database(path)` | 建目录、WAL/busy_timeout/foreign_keys、`executescript(SCHEMA)`（9 表，含 `schema_migrations`）、`_migrate()` 幂等补列（`txn.fee_rate/source/source_ref`）与唯一幂等索引、归档 `drawdown_buy` 信号/状态、记录迁移版本 |
+| 初始化 | `Database(path)` | 建目录、WAL/busy_timeout/foreign_keys、`executescript(SCHEMA)`（10 表，含 `schema_migrations`、`strategy_trigger_event`）、`_migrate()` 幂等补列（`txn.fee_rate/source/source_ref`）与唯一幂等索引、归档 `drawdown_buy` 信号/状态、记录迁移版本（1–3） |
 | 净值写入 | `upsert_nav(rows)` | 批量 `executemany` + 单次 `commit`；空列表返回 0 |
 | 净值读取 | `nav_history / latest_nav / latest_nav_map / nav_on_or_before / nav_on_or_after` | 只读；`nav_on_or_after(code, date, end)` 取当日或之后首个有效单位净值，用于 T 日买入自动确认 |
 | 估值写入 | `upsert_index_eva(rows)` | 批量 `executemany` + `commit` |
@@ -275,6 +318,8 @@ CREATE INDEX IF NOT EXISTS idx_dca_exec_plan ON dca_exec(plan_id, date);
 | 流水撤销 | `void_txn(id)`、`remove_txn(id)` | `void_txn` 置 `voided=1` + `voided_at`（软删除）；`remove_txn` 仅用于插入后自检失败回滚，不对外 |
 | 定投计划 | `insert_dca_plan / get_dca_plan / dca_plans / update_dca_plan` | 计划 CRUD（`enabled_only` 可选） |
 | 定投执行 | `insert_dca_exec / dca_execs / dca_exec(plan_id, date)` | `(plan_id, date)` 唯一；查询执行记录并关联流水 `voided` 状态 |
+| 触发事件写入 | `insert_trigger_events(events)` | 批量 `INSERT OR IGNORE`，按基金/条件/触发日幂等，返回实际新增条数 |
+| 触发事件读取 | `trigger_events(codes=None, limit=None)` | 按 `triggered_date DESC, id DESC` 返回，可按基金代码过滤 |
 
 - 未处于 `transaction()` 时每次写操作立即提交；处于事务上下文时统一在最外层提交/回滚。SQLite 单文件并启用 WAL/busy_timeout，写入并发仍由 CLI 单进程 + Web `_TASK_LOCK` 串行保证。
 - `Database` 实现 `__enter__/__exit__`，CLI 与 Web 都使用 `with Database(cfg.db_path) as db:`。
@@ -296,7 +341,7 @@ CREATE INDEX IF NOT EXISTS idx_dca_exec_plan ON dca_exec(plan_id, date);
 ## 6. 变更与迁移约定（重要）
 
 1. **禁止**在没有迁移方案与用户确认的情况下删除表/字段或改写历史数据。
-2. 已新增 `schema_migrations(version, applied_at)` 记录已应用版本（当前 1、2）；新增表可用 `CREATE TABLE IF NOT EXISTS`。若需变更既有表结构（加列/改约束），必须先补一个幂等的轻量迁移函数（例如 `PRAGMA table_info(...)` 检查后再 `ALTER TABLE`），并在 `CHANGELOG.md` 与 `DATABASE.md` 记录；涉及数据回填时先备份 `data/fundmon.db`。
+2. 已新增 `schema_migrations(version, applied_at)` 记录已应用版本（当前 1、2、3）；新增表可用 `CREATE TABLE IF NOT EXISTS`。若需变更既有表结构（加列/改约束），必须先补一个幂等的轻量迁移函数（例如 `PRAGMA table_info(...)` 检查后再 `ALTER TABLE`），并在 `CHANGELOG.md` 与 `DATABASE.md` 记录；涉及数据回填时先备份 `data/fundmon.db`。
 3. 排查/刷新当日信号时可执行（确认影响后再操作）：
    ```sql
    DELETE FROM signal WHERE date = 'YYYY-MM-DD';

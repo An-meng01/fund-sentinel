@@ -3,6 +3,19 @@
 > 格式参考 Keep a Changelog；按版本倒序记录。提交哈希以 `git log` 为准。
 > 更新日期：2026-12-25
 
+## [Unreleased] — 2026-12-25 — 策略触发事件落库与历史回补（修补漏看买点）
+
+### Added
+
+- **`strategy_trigger_event` 表**（`db.py` SCHEMA + `schema_migrations` 版本 3）：记录自定义触发条件每次触发事实，唯一约束 `(code, trigger_key, triggered_date)` 幂等去重；字段含 `trigger_idx/side/kind/label/ma/days/triggered_date/nav/threshold_nav/raw_amount_yuan/ratio/created_at`。
+- **事件识别与回补**：`strategy.py` 新增 `STRATEGY_EVENT_BACKFILL_DAYS=90`、`_trigger_key / _nav_bars / _trigger_events_in_series / sync_trigger_events / _event_out`；扫描最近 260 条净值，按与 `_evaluate_trigger` 相同语义识别最近 90 个自然日内所有历史触发日（`ma_above` 连续第 N 日、`nav_above/nav_below` 穿越日）并幂等写入。`run_update / run_check / run_report / write_dashboard_static` 与 `GET /api/overview` 均调用；`run_task` 与 `run_daily` 日志/提示带新增事件数。`backup.py` manifest 统计新增该表计数。
+- **策略与详情展示**：`build_strategies` 仍纯读取；每个 `triggers[]` 附加 `trigger_key / events / event_count / last_event / last_triggered_date / last_triggered_today`，每个策略附加 `trigger_events`（最近 10 条）与 `trigger_event_count`。只有触发日等于最新净值日才保留当日 `action_kind=buy/sell`；更早事件只显示为“历史触发（已过当时买点，不追）”。前端策略卡新增 `trigger-event-hint`、详情触发卡新增 `fd-trigger-event`、详情右栏“计划、信号与记录”新增“策略触发记录（最近 5 条）”；样式补 `.trigger-event-hint(.history/.current)` 与 `.fd-trigger-event`。
+- **文档**：`docs/DATABASE.md` 新增 §3.8 与迁移版本 3；`docs/API.md` 新增字段与 `GET /api/overview` 幂等回补说明；`docs/ARCHITECTURE.md`、`docs/PRODUCT.md`、`docs/DECISIONS.md` D023 同步（D023 含飞书推送规划：事件通知字段、只推当日确认事件、历史回补不推买入、失败重试、计划任务 StartWhenAvailable）。
+
+### Verified
+
+- 新增 `tests/test_trigger_events.py` 7 例：漏看后回补并标记历史、最新日触发保留买入动作、幂等与第二次站稳周期新增、回看窗口过滤、`run_check` 联动、静态价位上下穿越、数据库去重；`node --check frontend/app.js`、`compileall`、`unittest discover` 共 83 例通过。
+
 ## [Unreleased] — 2026-12-25 — 前端体验优化（网格买卖时机 / 类型与操作筛选 / 返回定位）
 
 ### Changed
