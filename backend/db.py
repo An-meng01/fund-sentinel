@@ -115,6 +115,8 @@ CREATE TABLE IF NOT EXISTS strategy_trigger_event (
     label TEXT NOT NULL DEFAULT '',
     ma INTEGER,
     days INTEGER,
+    lookback INTEGER,
+    pct REAL,
     triggered_date TEXT NOT NULL,
     nav REAL NOT NULL,
     threshold_nav REAL,
@@ -193,11 +195,15 @@ class Database:
         self.conn.execute("UPDATE signal SET status='archived' WHERE rule_id='drawdown_buy' AND status='new'")
         self.conn.execute("DELETE FROM rule_state WHERE rule_id='drawdown_buy'")
         # 已应用迁移版本号（后续加列/数据迁移按增量版本追加，幂等记录）。
-        for version in (1, 2, 3):
+        for version in (1, 2, 3, 4):
             self.conn.execute(
                 "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)",
                 (version, now_str()),
             )
+        ev_cols = {str(r["name"]) for r in self.conn.execute("PRAGMA table_info(strategy_trigger_event)").fetchall()}
+        for col, decl in (("lookback", "INTEGER"), ("pct", "REAL")):
+            if col not in ev_cols:
+                self.conn.execute(f"ALTER TABLE strategy_trigger_event ADD COLUMN {col} {decl}")
 
     def close(self) -> None:
         self.conn.close()
@@ -347,13 +353,14 @@ class Database:
         before = int(self.conn.execute("SELECT COUNT(*) FROM strategy_trigger_event").fetchone()[0])
         self.conn.executemany(
             "INSERT OR IGNORE INTO strategy_trigger_event("
-            "code, trigger_key, trigger_idx, side, kind, label, ma, days, triggered_date, "
+            "code, trigger_key, trigger_idx, side, kind, label, ma, days, lookback, pct, triggered_date, "
             "nav, threshold_nav, raw_amount_yuan, ratio, created_at"
-            ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             [
                 (
                     e["code"], e["trigger_key"], int(e.get("trigger_idx") or 0), e["side"], e["kind"],
-                    str(e.get("label") or ""), e.get("ma"), e.get("days"), e["triggered_date"],
+                    str(e.get("label") or ""), e.get("ma"), e.get("days"),
+                    e.get("lookback"), e.get("pct"), e["triggered_date"],
                     float(e["nav"]), e.get("threshold_nav"),
                     float(e.get("raw_amount_yuan") or 0.0), e.get("ratio"), now_str(),
                 )

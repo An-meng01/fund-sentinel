@@ -100,6 +100,9 @@ python -m backend serve       # 启动本地 Web 看板并自动打开浏览器�
 python -m backend dashboard   # 只生成离线快照 reports/dashboard.html（双击可看）
 python -m backend backup      # 备份数据库与本地配置到 backups/（含个人数据，请勿提交）
 python -m backend restore backups/<备份文件>.zip --yes  # 校验并恢复（恢复前自动生成 pre-restore 备份）
+python -m backend dossier 018957        # 生成单只基金策略研究证据包 reports/dossiers/018957-名称.md（--stdout 直接打印）
+python -m backend dossier --all         # 为全部持仓生成证据包（reports/ 已忽略，不上传）
+python -m backend lint                  # 静态检查 strategy.yaml：规则族/证据/失效条件/重复触发/同质化/证据过期
 ```
 
 ### 3.3.1 Web 看板怎么用（不想碰终端就看这里）

@@ -13,6 +13,8 @@
   backup   备份数据库与本地配置到 backups/fund-sentinel-*.zip
   restore  校验并恢复备份（会覆盖本地数据库/配置，需 --yes）
   status   查看数据库与配置概况
+  dossier  生成单只/全部基金的策略研究证据包 reports/dossiers/*.md（--stdout 直接打印）
+  lint     静态检查 strategy.yaml：规则族/证据/失效条件/重复触发/同质化等
 
 本模块只负责参数解析、日志初始化和控制台输出；任务流水线在 tasks.py，
 看板数据/渲染在 dashboard.py，HTTP 服务在 web.py。
@@ -20,6 +22,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
 from datetime import datetime
@@ -99,6 +102,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--yes", action="store_true", help="确认覆盖当前数据库与配置（恢复前仍会自动创建 pre-restore 备份）")
     sub.add_parser("daily", help="update → dca → check → report → push")
     sub.add_parser("status", help="查看数据库与配置概况")
+    sp = sub.add_parser("dossier", help="生成单只基金策略研究证据包（Markdown）")
+    sp.add_argument("code", nargs="?", default=None, help="基金代码（配合 --all 可省略）")
+    sp.add_argument("--all", action="store_true", help="为全部持仓生成证据包")
+    sp.add_argument("--out", default=None, help="输出目录（默认 reports/dossiers）")
+    sp.add_argument("--stdout", action="store_true", help="直接打印 Markdown，不写文件")
+    sp = sub.add_parser("lint", help="静态检查 strategy.yaml（规则族/证据/失效条件/重复/同质化）")
+    sp.add_argument("--json", action="store_true", help="以 JSON 输出")
     return p
 
 
@@ -186,6 +196,34 @@ def main(argv: list[str] | None = None) -> int:
         if cmd == "status":
             print(cmd_status(db, cfg))
             return 0
+        if cmd == "dossier":
+            from .dossier import DossierError, build_dossier, render_dossier_markdown, write_dossier
+
+            codes = [h.code for h in cfg.holdings] if args.all else ([args.code] if args.code else [])
+            if not codes:
+                print("用法：python -m backend dossier <基金代码>，或 python -m backend dossier --all [--out 目录] [--stdout]")
+                return 2
+            failed = 0
+            for code in codes:
+                try:
+                    if args.stdout:
+                        print(render_dossier_markdown(build_dossier(db, cfg, code)))
+                    else:
+                        path = write_dossier(db, cfg, code, out_dir=args.out)
+                        print(f"证据包已生成：{path}")
+                except DossierError as exc:
+                    failed += 1
+                    print(f"跳过 {code}：{exc}")
+            return 0 if failed < len(codes) else 1
+        if cmd == "lint":
+            from .lint import format_lint, lint_strategies, lint_summary
+
+            items = lint_strategies(cfg)
+            if args.json:
+                print(json.dumps({"summary": lint_summary(items), "items": items}, ensure_ascii=False, indent=2))
+            else:
+                print(format_lint(items))
+            return 1 if lint_summary(items)["error"] > 0 else 0
     return 0
 
 

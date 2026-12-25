@@ -911,9 +911,13 @@
 
   function strategyRuleRows(s) {
     return [
+      ['规则族', s.rule_family],
       ['买入/加仓计划', s.buy_rule],
       ['止盈/减仓计划', s.sell_rule],
       ['退出规则', s.exit_rule],
+      ['失效条件', (s.invalidation || []).join('；')],
+      ['复核触发', (s.review_triggers || []).join('；')],
+      ['证据（截至 ' + (s.as_of || '—') + '）', (s.evidence || []).join('；')],
       ['观察指标', (s.indicators || []).join('；')],
       ['持仓/行业逻辑', s.thesis],
       ['基金画像', s.profile],
@@ -1117,8 +1121,13 @@
     const cur = t.current_nav != null ? Number(t.current_nav).toFixed(4) : '—';
     const ref = t.threshold_nav != null ? Number(t.threshold_nav).toFixed(4) : '—';
     const dist = t.distance_pct != null ? fmtPct(t.distance_pct, true) : '—';
-    const refLabel = t.kind === 'ma_above' ? `当前 MA${t.ma}` : '目标净值';
-    return `当前净值 <b>${cur}</b> · ${refLabel} <b>${ref}</b> · 较现价 <b>${dist}</b>`;
+    const refLabel = t.kind === 'ma_above' || t.kind === 'ma_below'
+      ? `当前 MA${t.ma}`
+      : (t.kind === 'drawdown_below' ? '回撤触发价' : (t.kind === 'rebound_above' ? '反弹触发价' : '目标净值'));
+    const extTxt = t.extreme_nav != null && t.lookback != null
+      ? ` · 近${t.lookback}日${t.kind === 'drawdown_below' ? '高点' : '低点'} <b>${Number(t.extreme_nav).toFixed(4)}</b>`
+      : '';
+    return `当前净值 <b>${cur}</b> · ${refLabel} <b>${ref}</b> · 较现价 <b>${dist}</b>${extTxt}`;
   }
 
   function gridLevelTiming(s, lv) {
@@ -1174,6 +1183,9 @@
       const raw = Number(t.raw_amount_yuan || 0), amt = Number(t.amount_yuan || 0);
       let cond = '';
       if (t.kind === 'ma_above') cond = `连续 ${t.days || 3} 日站上 <b>MA${t.ma}</b>（当前 ${ref}）`;
+      else if (t.kind === 'ma_below') cond = `连续 ${t.days || 3} 日收于 <b>MA${t.ma}</b> 下方（当前 ${ref}）`;
+      else if (t.kind === 'drawdown_below') cond = `自近 ${t.lookback} 日高点回撤 ≥ <b>${fmtPct(t.pct)}</b>（触发价 ${ref}）`;
+      else if (t.kind === 'rebound_above') cond = `自近 ${t.lookback} 日低点反弹 ≥ <b>${fmtPct(t.pct)}</b>（触发价 ${ref}）`;
       else if (t.kind === 'nav_below') cond = `净值回落到 <b>${ref}</b>`;
       else cond = `净值涨到 <b>${ref}</b>`;
       let act = '';

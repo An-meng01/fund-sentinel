@@ -132,6 +132,8 @@ CREATE TABLE IF NOT EXISTS strategy_trigger_event (
     label TEXT NOT NULL DEFAULT '',
     ma INTEGER,
     days INTEGER,
+    lookback INTEGER,
+    pct REAL,
     triggered_date TEXT NOT NULL,
     nav REAL NOT NULL,
     threshold_nav REAL,
@@ -143,7 +145,7 @@ CREATE TABLE IF NOT EXISTS strategy_trigger_event (
 CREATE INDEX IF NOT EXISTS idx_trigger_event_code_date ON strategy_trigger_event(code, triggered_date);
 ```
 
-> 数据库初始化由 `Database.__init__` 执行 `executescript(SCHEMA)`，全部为 `IF NOT EXISTS`，可重复打开；`txn` 为 v0.8 新增表，`dca_plan / dca_exec` 为 v0.9 新增表，`strategy_trigger_event` 为 2026-12-25 新增表，旧库首次打开时自动建表。v0.10 为 `txn` 增加 `fee_rate` 列，`Database._migrate()` 通过 `PRAGMA table_info(txn)` 检查并 `ALTER TABLE ADD COLUMN` 幂等补列（默认 0，不改写旧流水）；其余无破坏性迁移。`schema_migrations` 当前版本为 1、2、3。
+> 数据库初始化由 `Database.__init__` 执行 `executescript(SCHEMA)`，全部为 `IF NOT EXISTS`，可重复打开；`txn` 为 v0.8 新增表，`dca_plan / dca_exec` 为 v0.9 新增表，`strategy_trigger_event` 为 2026-12-25 新增表，旧库首次打开时自动建表。v0.10 为 `txn` 增加 `fee_rate` 列，`Database._migrate()` 通过 `PRAGMA table_info(...)` 检查并 `ALTER TABLE ADD COLUMN` 幂等补列（默认 0，不改写旧流水）；v0.14.0 为 `strategy_trigger_event` 增加 `lookback / pct` 两列（旧事件为 NULL），其余无破坏性迁移。`schema_migrations` 当前版本为 1、2、3、4。
 
 ## 3. 字段口径
 
@@ -283,14 +285,15 @@ CREATE INDEX IF NOT EXISTS idx_trigger_event_code_date ON strategy_trigger_event
 |---|---|---|
 | `id` | INTEGER | 自增主键 |
 | `code` | TEXT | 基金代码 |
-| `trigger_key` | TEXT | 条件稳定身份：`buy:ma_above:ma=20:days=3`、`buy:nav_below:nav=0.9500` 等；不随配置中触发条件排序变化，便于去重与事件归属 |
+| `trigger_key` | TEXT | 条件稳定身份：`buy:ma_above:ma=20:days=3`、`sell:ma_below:ma=60:days=5`、`buy:nav_below:nav=0.9500`、`buy:drawdown_below:lookback=60:pct=0.1200`、`sell:rebound_above:lookback=60:pct=0.1000` 等；不随配置中触发条件排序变化，便于去重与事件归属 |
 | `trigger_idx` | INTEGER | 识别时该条件在 `strategy.yaml` 中的下标（仅作快照参考，不参与唯一约束） |
-| `side` / `kind` | TEXT | `buy` / `sell`；`ma_above` / `nav_above` / `nav_below` |
+| `side` / `kind` | TEXT | `buy` / `sell`；`nav_above` / `nav_below` / `ma_above` / `ma_below` / `drawdown_below` / `rebound_above` |
 | `label` | TEXT | 触发时配置的标签快照（后续改名不影响历史记录） |
-| `ma` / `days` | INTEGER | `ma_above` 的均线窗口与确认天数（如 20/3、60/5）；静态价位条件为 NULL |
-| `triggered_date` | TEXT | 触发确认日 `YYYY-MM-DD`（连续站上第 N 日的那个净值日；静态条件为穿越日） |
+| `ma` / `days` | INTEGER | `ma_above` / `ma_below` 的均线窗口与确认天数（如 20/3、60/5）；其余条件为 NULL |
+| `lookback` / `pct` | INTEGER / REAL | v0.14 新增：`drawdown_below` / `rebound_above` 的回看交易日数与回撤/反弹阈值（小数）；其余条件与旧事件为 NULL |
+| `triggered_date` | TEXT | 触发确认日 `YYYY-MM-DD`（均线条件为连续第 N 日；静态价位与回撤/反弹条件为首次达标日） |
 | `nav` | REAL | 触发确认日单位净值 |
-| `threshold_nav` | REAL | 触发确认日的均线值或静态阈值 |
+| `threshold_nav` | REAL | 触发确认日的阈值：均线值 / 静态净值 / 区间高点×(1−pct) 或区间低点×(1+pct) |
 | `raw_amount_yuan` | REAL | 配置的计划金额快照（卖出按比例配置时为 0） |
 | `ratio` | REAL | 卖出比例快照（无则 NULL） |
 | `created_at` | TEXT | 事件写入数据库的本地时间；与 `triggered_date` 可能相差数天，表示补记/回补 |
@@ -303,7 +306,7 @@ CREATE INDEX IF NOT EXISTS idx_trigger_event_code_date ON strategy_trigger_event
 
 | 操作 | 方法 | 说明 |
 |---|---|---|
-| 初始化 | `Database(path)` | 建目录、WAL/busy_timeout/foreign_keys、`executescript(SCHEMA)`（10 表，含 `schema_migrations`、`strategy_trigger_event`）、`_migrate()` 幂等补列（`txn.fee_rate/source/source_ref`）与唯一幂等索引、归档 `drawdown_buy` 信号/状态、记录迁移版本（1–3） |
+| 初始化 | `Database(path)` | 建目录、WAL/busy_timeout/foreign_keys、`executescript(SCHEMA)`（10 表，含 `schema_migrations`、`strategy_trigger_event`）、`_migrate()` 幂等补列（`txn.fee_rate/source/source_ref`、`strategy_trigger_event.lookback/pct`）与唯一幂等索引、归档 `drawdown_buy` 信号/状态、记录迁移版本（1–4） |
 | 净值写入 | `upsert_nav(rows)` | 批量 `executemany` + 单次 `commit`；空列表返回 0 |
 | 净值读取 | `nav_history / latest_nav / latest_nav_map / nav_on_or_before / nav_on_or_after` | 只读；`nav_on_or_after(code, date, end)` 取当日或之后首个有效单位净值，用于 T 日买入自动确认 |
 | 估值写入 | `upsert_index_eva(rows)` | 批量 `executemany` + `commit` |

@@ -66,7 +66,9 @@ fund_platform/
 │   ├── db.py                     # SQLite 建表与读写（唯一数据访问层）
 │   ├── ledger.py                 # 交易账本：流水校验/重放、有效持仓、最近记录与撤销
 │   ├── dca.py                    # 定投计划：CRUD、交易日判定、到期自动写入在途流水
-│   ├── strategy.py               # 逐只策略：角色、慢网格锚点/三档、风险预算、锚点复核/重设、what-if
+│   ├── strategy.py               # 逐只策略：角色、慢网格锚点/三档、风险预算、锚点复核/重设、what-if、触发词表（v0.14：ma_below/drawdown_below/rebound_above）
+│   ├── dossier.py                # 单只基金研究证据包（v0.14）：净值/均线/回撤/波动/相关性/估值快照/当前策略与触发 → Markdown
+│   ├── lint.py                   # 策略配置静态检查（v0.14）：规则族/证据/失效条件/重复触发/预算/同质化/证据过期
 │   ├── analytics.py              # 组合分析：当前持仓回溯曲线、收益风险指标、集中度、账本 XIRR、四维体检
 │   ├── status.py                 # 数据状态：净值/估值新鲜度、任务/报告/待确认/备份状态与问题列表
 │   ├── backup.py                 # 备份与恢复：SQLite 一致性快照 + 配置 zip、manifest 校验、pre-restore
@@ -88,7 +90,9 @@ fund_platform/
 │   ├── styles.css                # 全部样式（深浅色、多展示页、分析页组件、响应式）
 │   └── app.js                    # 全部原生 JS（hash 路由、渲染、图表、交易/定投/备份交互）
 ├── tests/
-│   ├── test_core.py              # 离线单元测试（核心逻辑 51 个用例）
+│   ├── test_core.py              # 离线单元测试（核心逻辑）
+│   ├── test_trigger_events.py    # 触发事件回补/去重（v0.13.2 补充）
+│   ├── test_v014.py              # v0.14.0 新增测试（触发词表扩展/迁移/lint/dossier 20 例）
 │   └── test_v012.py              # v0.12 新增测试（分析/状态/备份/策略 what-if/网格上限 18 个用例）
 ├── scripts/
 │   ├── daily.bat                 # 每日任务入口（python -m backend daily）
@@ -121,7 +125,7 @@ fund_platform/
 | 抓取层 | `backend/fetch/*` | HTTP 请求、解析、字段规范化、重试 | 读写 DB、依赖 config、写业务规则 |
 | 存储层 | `backend/db.py` | 建表、UPSERT、查询、日志/状态存取 | 业务计算、网络 |
 | 配置层 | `backend/config.py` | 合并默认配置、加载三份 YAML、提供路径/持仓/规则访问 | 业务规则、隐式写数据 |
-| 领域层 | `calc.py` `ledger.py` `dca.py` `strategy.py` `rules.py` `radar.py` `analytics.py` `status.py` `backup.py` | 组合快照、交易账本重放与有效持仓、定投计划执行、逐只角色/网格锚点与金额、指标、规则判定、低位排序、组合回溯/体检、数据状态、备份校验恢复 | 网络、HTML/Markdown 拼接、依赖 web/cli；领域模块只通过传入的 `Database` 读取，不直接拼 SQL；`backup.py` 仅负责文件/数据库快照与配置替换 |
+| 领域层 | `calc.py` `ledger.py` `dca.py` `strategy.py` `dossier.py` `lint.py` `rules.py` `radar.py` `analytics.py` `status.py` `backup.py` | 组合快照、交易账本重放与有效持仓、定投计划执行、逐只角色/网格锚点与金额/触发评估、证据包汇总、策略配置静态检查、指标、规则判定、低位排序、组合回溯/体检、数据状态、备份校验恢复 | 网络、HTML/Markdown 拼接、依赖 web/cli；领域模块只通过传入的 `Database` 读取，不直接拼 SQL；`backup.py` 仅负责文件/数据库快照与配置替换（`dossier.py` 负责证据包 Markdown 渲染与落盘，仅写 `reports/dossiers/`） |
 | 展示层 | `presenters.py` `report.py` `notify.py` `dashboard.py` `web.py` | 信号文案、日报/推送、看板数据组装（含 `data_status/analytics`）与静态快照、HTTP 服务 | 反向定义领域规则；信号动作文案/对象描述只能经 `presenters.py`；`web.py` 不直接组装视图数据 |
 | 编排层 | `tasks.py` `cli.py` `__main__.py` | 任务流水线、参数解析（含 backup/restore）、控制台输出 | 在参数解析里堆业务；同一流水线在 CLI 与 Web 各复制一份（统一调用 `tasks.py`） |
 | 前端 | `frontend/index.html` `frontend/styles.css` `frontend/app.js` | 渲染、交互、图表、格式化 | 复制业务计算、外部 CDN/构建依赖；源文件拆分但 `render_dashboard` 输出仍须单文件离线可用 |

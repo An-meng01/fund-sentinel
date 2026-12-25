@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -27,9 +28,19 @@ _ALLOWED_STRATEGY_FIELDS = {
     "role", "grid_budget", "grid_step", "max_weight",
     "strategy", "profile", "thesis", "indicators",
     "buy_rule", "sell_rule", "exit_rule", "budget_yuan", "triggers",
+    # v0.14 策略研究字段：规则族 + 证据/失效/复核/证据日期（可选，供 lint 与 dossier 使用）
+    "rule_family", "evidence", "invalidation", "review_triggers", "as_of",
 }
-_ALLOWED_TRIGGER_FIELDS = {"side", "kind", "ma", "days", "nav", "amount_yuan", "ratio", "label"}
+_ALLOWED_TRIGGER_FIELDS = {"side", "kind", "ma", "days", "nav", "amount_yuan", "ratio", "label", "lookback", "pct"}
 _ALLOWED_MA = {5, 10, 20, 30, 60, 120, 200, 250}
+# 触发条件词表：
+#   nav_above / nav_below       静态净值阈值（穿越日记一次）
+#   ma_above / ma_below         连续 N 日站上/收于均线下方（第 N 日记一次）
+#   drawdown_below              自近 lookback 日高点回撤 ≥ pct（首次达标记一次，买）
+#   rebound_above               自近 lookback 日低点反弹 ≥ pct（首次达标记一次，卖/减仓）
+_ALLOWED_TRIGGER_KINDS = {"nav_above", "nav_below", "ma_above", "ma_below", "drawdown_below", "rebound_above"}
+_MA_TRIGGER_KINDS = {"ma_above", "ma_below"}
+_WINDOW_TRIGGER_KINDS = {"drawdown_below", "rebound_above"}
 _ROLE_NAMES = {"core_value", "grid", "gold", "dca_limited", "bond", "active", "watch"}
 _RULE_IDS = {"valuation_dca", "grid", "active_review", "take_profit", "rebalance", "position_cap"}
 
@@ -337,6 +348,24 @@ def _validate_strategy(strategy: dict) -> None:
         if "indicators" in spec:
             if not isinstance(spec["indicators"], list) or not all(isinstance(x, str) and x.strip() for x in spec["indicators"]):
                 raise ConfigError(f"{where}.indicators 必须是非空字符串列表")
+        if "rule_family" in spec:
+            rf = spec["rule_family"]
+            if not isinstance(rf, str) or not rf.strip():
+                raise ConfigError(f"{where}.rule_family 必须是非空字符串")
+        for key in ("evidence", "invalidation", "review_triggers"):
+            if key in spec:
+                if not isinstance(spec[key], list) or not all(isinstance(x, str) and x.strip() for x in spec[key]):
+                    raise ConfigError(f"{where}.{key} 必须是非空字符串列表")
+        if "as_of" in spec:
+            raw_date = spec["as_of"]
+            ok_date = isinstance(raw_date, str) and len(raw_date) == 10
+            if ok_date:
+                try:
+                    date.fromisoformat(raw_date)
+                except ValueError:
+                    ok_date = False
+            if not ok_date:
+                raise ConfigError(f"{where}.as_of 必须是 YYYY-MM-DD 日期字符串")
         if "budget_yuan" in spec and (not _is_num(spec["budget_yuan"]) or float(spec["budget_yuan"]) < 0):
             raise ConfigError(f"{where}.budget_yuan 必须 ≥0")
         if "triggers" in spec:
@@ -354,14 +383,20 @@ def _validate_strategy(strategy: dict) -> None:
                 kind = trig.get("kind")
                 if side not in ("buy", "sell"):
                     raise ConfigError(f"{twhere}.side 必须是 buy 或 sell")
-                if kind not in ("ma_above", "nav_above", "nav_below"):
-                    raise ConfigError(f"{twhere}.kind 必须是 ma_above / nav_above / nav_below")
-                if kind == "ma_above":
+                if kind not in _ALLOWED_TRIGGER_KINDS:
+                    raise ConfigError(f"{twhere}.kind 必须是 {' / '.join(sorted(_ALLOWED_TRIGGER_KINDS))}")
+                if kind in _MA_TRIGGER_KINDS:
                     if not isinstance(trig.get("ma"), int) or isinstance(trig.get("ma"), bool) or trig["ma"] not in _ALLOWED_MA:
                         raise ConfigError(f"{twhere}.ma 必须是 {sorted(_ALLOWED_MA)} 之一")
                     days = trig.get("days", 3)
                     if not isinstance(days, int) or isinstance(days, bool) or not (1 <= days <= 60):
                         raise ConfigError(f"{twhere}.days 必须是 1~60 的整数")
+                elif kind in _WINDOW_TRIGGER_KINDS:
+                    lb = trig.get("lookback")
+                    if not isinstance(lb, int) or isinstance(lb, bool) or not (10 <= lb <= 250):
+                        raise ConfigError(f"{twhere}.lookback 必须是 10~250 的整数（交易日数）")
+                    if not _is_num(trig.get("pct")) or not (0 < float(trig["pct"]) <= 0.5):
+                        raise ConfigError(f"{twhere}.pct 必须在 (0, 0.5] 内（小数，如 0.12 表示 12%）")
                 else:
                     if not _is_num(trig.get("nav")) or float(trig["nav"]) <= 0:
                         raise ConfigError(f"{twhere}.nav 必须是 >0 的数字")

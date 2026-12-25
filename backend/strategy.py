@@ -27,13 +27,21 @@ from statistics import pstdev
 from typing import Any
 
 from .calc import rebalance_band, valuation_score, valuation_tier
-from .config import Config, Holding, fund_type_info
+from .config import (
+    _MA_TRIGGER_KINDS,
+    _WINDOW_TRIGGER_KINDS,
+    Config,
+    Holding,
+    fund_type_info,
+)
 from .db import Database
 
 GRID_STATE_RULE = "strategy_grid"
 _TRANCHE_WEIGHTS = (0.20, 0.30, 0.50)
 # 首次启用 / 升级后回看多少个自然日，补记“当时触发但没看到/后台未跑”的触发日
 STRATEGY_EVENT_BACKFILL_DAYS = 90
+# drawdown_below / rebound_above 至少需要多少条净值才算区间高点/低点（不足时状态“数据不足”）
+_MIN_WINDOW_BARS = 20
 
 ROLE_META: dict[str, dict[str, Any]] = {
     "core_value": {
@@ -386,12 +394,28 @@ def _ma_at(values: list[float], end: int, window: int) -> float | None:
     return sum(values[end - window + 1 : end + 1]) / window
 
 
+def _window_extreme(units: list[float], end: int, lookback: int, mode: str) -> float | None:
+    """近 lookback 个交易日（含 end 当日）的最高/最低净值。
+
+    可用历史不足 lookback 时使用现有较长窗口（至少 _MIN_WINDOW_BARS 条），不足返回 None。
+    """
+    if lookback <= 0 or end < 0 or end >= len(units):
+        return None
+    start = max(0, end - lookback + 1)
+    seg = units[start : end + 1]
+    if len(seg) < _MIN_WINDOW_BARS:
+        return None
+    return max(seg) if mode == "high" else min(seg)
+
+
 def _trigger_key(trig: dict) -> str:
     """自定义触发条件的稳定身份（用于事件去重；不依赖配置里的排列下标）。"""
     side = str(trig.get("side") or "")
     kind = str(trig.get("kind") or "")
-    if kind == "ma_above":
-        return f"{side}:ma_above:ma={int(trig.get('ma') or 0)}:days={int(trig.get('days') or 3)}"
+    if kind in _MA_TRIGGER_KINDS:
+        return f"{side}:{kind}:ma={int(trig.get('ma') or 0)}:days={int(trig.get('days') or 3)}"
+    if kind in _WINDOW_TRIGGER_KINDS:
+        return f"{side}:{kind}:lookback={int(trig.get('lookback') or 0)}:pct={float(trig.get('pct') or 0.0):.4f}"
     return f"{side}:{kind}:nav={float(trig.get('nav') or 0.0):.4f}"
 
 
@@ -409,12 +433,15 @@ def _nav_bars(db: Database, code: str, limit: int = 260) -> tuple[list[str], lis
 def _trigger_events_in_series(trig: dict, dates: list[str], units: list[float]) -> list[dict]:
     """在完整净值序列里找出一个条件历史上所有“首次达标/穿越”日。
 
-    与 _evaluate_trigger 的语义保持一致：ma_above 仅连续站上第 N 天记一次，
-    之后继续站稳不重复记；跌破后重新计数。静态价位仅在向上/向下穿越当天记一次。
+    与 _evaluate_trigger 的语义保持一致：
+    - ma_above / ma_below：连续站上/收于均线下方第 N 天记一次，破位后重新计数；
+    - nav_above / nav_below：静态价位仅在向上/向下穿越当天记一次；
+    - drawdown_below / rebound_above：自近 lookback 日高点回撤 / 低点反弹达到 pct 当天
+      记一次，持续达标期间不重复记；回到阈值内后再次达标再记。
     """
     kind = str(trig.get("kind") or "")
     out: list[dict] = []
-    if kind == "ma_above":
+    if kind in _MA_TRIGGER_KINDS:
         ma_window = int(trig.get("ma") or 0)
         days = int(trig.get("days") or 3)
         if ma_window <= 0 or days <= 0:
@@ -422,12 +449,39 @@ def _trigger_events_in_series(trig: dict, dates: list[str], units: list[float]) 
         streak = 0
         for end in range(len(units)):
             m = _ma_at(units, end, ma_window)
-            if m is None or units[end] < m:
+            if m is None:
+                streak = 0
+                continue
+            ok = units[end] >= m if kind == "ma_above" else units[end] < m
+            if not ok:
                 streak = 0
                 continue
             streak += 1
             if streak == days:
                 out.append({"triggered_date": dates[end], "nav": round(units[end], 4), "threshold_nav": round(m, 4)})
+        return out
+    if kind in _WINDOW_TRIGGER_KINDS:
+        lookback = int(trig.get("lookback") or 0)
+        pct = float(trig.get("pct") or 0.0)
+        if lookback <= 0 or pct <= 0:
+            return out
+        is_dd = kind == "drawdown_below"
+        prev_hit = False
+        for end in range(len(units)):
+            ext = _window_extreme(units, end, lookback, "high" if is_dd else "low")
+            if ext is None or ext <= 0:
+                prev_hit = False
+                continue
+            ratio = units[end] / ext - 1.0
+            if is_dd:
+                hit = ratio <= -pct + 1e-12
+                threshold = ext * (1.0 - pct)
+            else:
+                hit = ratio >= pct - 1e-12
+                threshold = ext * (1.0 + pct)
+            if hit and not prev_hit:
+                out.append({"triggered_date": dates[end], "nav": round(units[end], 4), "threshold_nav": round(threshold, 4)})
+            prev_hit = hit
         return out
     if kind in ("nav_above", "nav_below"):
         level = float(trig.get("nav") or 0.0)
@@ -472,8 +526,10 @@ def sync_trigger_events(db: Database, cfg: Config, lookback_days: int | None = N
             key = _trigger_key(trig)
             kind = str(trig.get("kind") or "")
             side = str(trig.get("side") or "")
-            ma_window = int(trig.get("ma") or 0) if kind == "ma_above" else None
-            days = int(trig.get("days") or 3) if kind == "ma_above" else None
+            ma_window = int(trig.get("ma") or 0) if kind in _MA_TRIGGER_KINDS else None
+            days = int(trig.get("days") or 3) if kind in _MA_TRIGGER_KINDS else None
+            trig_lookback = int(trig.get("lookback") or 0) if kind in _WINDOW_TRIGGER_KINDS else None
+            pct = float(trig.get("pct")) if kind in _WINDOW_TRIGGER_KINDS else None
             raw_amount = float(trig.get("amount_yuan") or 0.0) if trig.get("amount_yuan") is not None else 0.0
             ratio = float(trig["ratio"]) if trig.get("ratio") is not None else None
             for ev in _trigger_events_in_series(trig, dates, units):
@@ -489,6 +545,8 @@ def sync_trigger_events(db: Database, cfg: Config, lookback_days: int | None = N
                         "label": str(trig.get("label") or kind),
                         "ma": ma_window,
                         "days": days,
+                        "lookback": trig_lookback,
+                        "pct": pct,
                         "triggered_date": ev["triggered_date"],
                         "nav": ev["nav"],
                         "threshold_nav": ev["threshold_nav"],
@@ -511,6 +569,8 @@ def _event_out(row: Any, nav_date: str | None = None) -> dict:
         "kind": str(row["kind"] or ""),
         "ma": row["ma"],
         "days": row["days"],
+        "lookback": row["lookback"],
+        "pct": round(float(row["pct"]), 4) if row["pct"] is not None else None,
         "nav": round(float(row["nav"]), 4),
         "threshold_nav": round(float(row["threshold_nav"]), 4) if row["threshold_nav"] is not None else None,
         "raw_amount_yuan": round(float(row["raw_amount_yuan"] or 0.0), 2),
@@ -537,30 +597,71 @@ def _evaluate_trigger(
     side = str(trig.get("side") or "")
     kind = str(trig.get("kind") or "")
     days = int(trig.get("days") or 3)
-    ma_window = int(trig.get("ma") or 0) if kind == "ma_above" else None
+    ma_window = int(trig.get("ma") or 0) if kind in _MA_TRIGGER_KINDS else None
+    lookback = int(trig.get("lookback") or 0) if kind in _WINDOW_TRIGGER_KINDS else None
+    pct = float(trig.get("pct") or 0.0) if kind in _WINDOW_TRIGGER_KINDS else None
     threshold_nav = float(trig["nav"]) if kind in ("nav_above", "nav_below") else None
     triggered = False
     status = "数据不足"
     threshold: float | None = threshold_nav
+    extreme_nav: float | None = None
+    metric_pct: float | None = None
     prev = units[-2] if len(units) >= 2 else None
-    if kind == "ma_above":
+    if kind in _MA_TRIGGER_KINDS:
         if len(units) >= int(ma_window or 0):
             current_ma = _ma_at(units, len(units) - 1, int(ma_window))
             threshold = current_ma
             streak = 0
             for end in range(len(units) - 1, -1, -1):
                 m = _ma_at(units, end, int(ma_window))
-                if m is None or units[end] < m:
+                if m is None:
+                    break
+                ok = units[end] >= m if kind == "ma_above" else units[end] < m
+                if not ok:
                     break
                 streak += 1
-            if streak == days:
-                triggered, status = True, "已触发"
-            elif streak > days:
-                status = "已站稳（不追）"
-            elif current_ma is not None and nav >= current_ma:
-                status = f"确认中 {streak}/{days} 日"
+            if kind == "ma_above":
+                if streak == days:
+                    triggered, status = True, "已触发"
+                elif streak > days:
+                    status = "已站稳（不追）"
+                elif current_ma is not None and nav >= current_ma:
+                    status = f"确认中 {streak}/{days} 日"
+                else:
+                    status = f"等待站上MA{ma_window}"
             else:
-                status = f"等待站上MA{ma_window}"
+                if streak == days:
+                    triggered, status = True, "已触发"
+                elif streak > days:
+                    status = "已跌破（已触发过）"
+                elif current_ma is not None and nav < current_ma:
+                    status = f"确认中 {streak}/{days} 日"
+                else:
+                    status = f"等待跌破MA{ma_window}"
+    elif kind in _WINDOW_TRIGGER_KINDS:
+        is_dd = kind == "drawdown_below"
+        extreme = _window_extreme(units, len(units) - 1, int(lookback or 0), "high" if is_dd else "low")
+        if extreme is not None and extreme > 0:
+            extreme_nav = extreme
+            metric_pct = nav / extreme - 1.0
+            threshold = extreme * (1.0 - float(pct)) if is_dd else extreme * (1.0 + float(pct))
+            hit_now = metric_pct <= -float(pct) + 1e-12 if is_dd else metric_pct >= float(pct) - 1e-12
+            hit_prev = False
+            if len(units) >= 2:
+                prev_ext = _window_extreme(units, len(units) - 2, int(lookback or 0), "high" if is_dd else "low")
+                if prev_ext is not None and prev_ext > 0:
+                    pm = units[-2] / prev_ext - 1.0
+                    hit_prev = pm <= -float(pct) + 1e-12 if is_dd else pm >= float(pct) - 1e-12
+            if hit_now and not hit_prev:
+                triggered, status = True, "已触发"
+            elif hit_now:
+                status = "已回撤达标（不追）" if is_dd else "已反弹达标（不追）"
+            else:
+                status = (
+                    f"回撤 {metric_pct:+.1%}（需回撤≥{pct:.0%}）"
+                    if is_dd
+                    else f"反弹 {metric_pct:+.1%}（需反弹≥{pct:.0%}）"
+                )
     elif kind == "nav_above":
         assert threshold_nav is not None
         if nav >= threshold_nav:
@@ -601,7 +702,11 @@ def _evaluate_trigger(
         "kind": kind,
         "label": label,
         "ma": ma_window,
-        "days": days if kind == "ma_above" else None,
+        "days": days if kind in _MA_TRIGGER_KINDS else None,
+        "lookback": lookback,
+        "pct": round(pct, 4) if pct is not None else None,
+        "extreme_nav": round(extreme_nav, 4) if extreme_nav is not None else None,
+        "metric_pct": round(metric_pct, 6) if metric_pct is not None else None,
         "nav": round(threshold_nav, 4) if threshold_nav is not None else None,
         "threshold_nav": round(threshold, 4) if threshold is not None else None,
         "current_nav": round(nav, 4),
@@ -652,6 +757,26 @@ def _trigger_plan_text(t: dict) -> str:
         cond = f"连续{t.get('days') or 3}日站上MA{t.get('ma')}"
         if threshold is not None:
             cond += f"（当前 {threshold:.4f}" + (f"，{dist}" if dist and not (done or confirming) else "") + "）"
+    elif kind == "ma_below":
+        cond = f"连续{t.get('days') or 3}日收于MA{t.get('ma')}下方"
+        if threshold is not None:
+            cond += f"（当前 {threshold:.4f}" + (f"，{dist}" if dist and not (done or confirming) else "") + "）"
+    elif kind == "drawdown_below":
+        lb, p = t.get("lookback"), float(t.get("pct") or 0.0)
+        if done:
+            cond = f"已自近{lb}日高点回撤≥{p:.0%}" + (f"（当前 {cur:.4f}）" if cur is not None else "")
+        elif threshold is not None:
+            cond = f"自近{lb}日高点回撤达{p:.0%}（触发价 {threshold:.4f}" + (f"，{dist}" if dist else "") + "）"
+        else:
+            cond = f"自近{lb}日高点回撤达{p:.0%}"
+    elif kind == "rebound_above":
+        lb, p = t.get("lookback"), float(t.get("pct") or 0.0)
+        if done:
+            cond = f"已自近{lb}日低点反弹≥{p:.0%}" + (f"（当前 {cur:.4f}）" if cur is not None else "")
+        elif threshold is not None:
+            cond = f"自近{lb}日低点反弹达{p:.0%}（触发价 {threshold:.4f}" + (f"，{dist}" if dist else "") + "）"
+        else:
+            cond = f"自近{lb}日低点反弹达{p:.0%}"
     elif threshold is not None:
         if kind == "nav_below":
             if done:
@@ -1063,6 +1188,11 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
                 "profile": profile,
                 "thesis": thesis,
                 "indicators": indicators,
+                "rule_family": str(spec.get("rule_family") or "").strip() or None,
+                "evidence": [str(x).strip() for x in (spec.get("evidence") or []) if str(x).strip()],
+                "invalidation": [str(x).strip() for x in (spec.get("invalidation") or []) if str(x).strip()],
+                "review_triggers": [str(x).strip() for x in (spec.get("review_triggers") or []) if str(x).strip()],
+                "as_of": str(spec.get("as_of") or "").strip() or None,
                 "triggers": triggers_out,
                 "trigger_events": code_events[:10],
                 "trigger_event_count": len(code_events),

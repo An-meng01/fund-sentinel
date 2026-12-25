@@ -3,6 +3,22 @@
 > 格式参考 Keep a Changelog；按版本倒序记录。提交哈希以 `git log` 为准。
 > 更新日期：2026-12-25
 
+## [0.14.0] — 2026-12-25 — 策略研究基础设施：触发词表扩展 + 证据/失效/复核字段 + lint + dossier
+
+### Added
+
+- **触发词表扩展**：`ma_below`（连续 `days` 日收于 MA`ma` 下方）、`drawdown_below`（自近 `lookback` 日高点回撤 ≥ `pct`）、`rebound_above`（自近 `lookback` 日低点反弹 ≥ `pct`）；`lookback` 10–250、`pct` (0, 0.5]；首次达标记一次，之后状态“已…（不追）”，回到阈值内再达标记新事件；区间条件至少 20 条净值。`_trigger_key` 纳入 `lookback/pct`；`_evaluate_trigger` 输出 `lookback/pct/extreme_nav/metric_pct`；`plan_text` 与前端策略卡/详情触发卡同步。
+- **事件表迁移**：`strategy_trigger_event` 新增 `lookback INTEGER / pct REAL`，`_migrate` 幂等补列并记录 `schema_migrations` 版本 4；`insert_trigger_events` 16 列；`_event_out` 输出新字段。
+- **策略研究字段**：`strategy.yaml` 每只基金可选 `rule_family / evidence / invalidation / review_triggers / as_of`；`_validate_strategy` 校验；`build_strategies` 透传到 `strategies[]`；前端“完整规则”折叠区展示；`config/strategy.example.yaml` 补说明与示例。
+- **`backend/lint.py` + `python -m backend lint [--json]`**：L01 孤儿配置、L02 重复触发（error）、L03 缺规则族、L04 缺证据、L05 缺失效条件、L06 买入触发合计超预算、L07 非网格角色配网格、L08 观察仓配买入、L09 条件 >6、L10 证据过期、L11 同质化（≥80% 同 kind）；无问题 L00。
+- **`backend/dossier.py` + `python -m backend dossier <code> [--all] [--out DIR] [--stdout]`**：只读证据包（持仓/组合背景/净值统计与回撤峰谷/波动/MA/估值快照/相关性 top5/策略原文/触发状态与事件/规则族候选/支持词表/数据缺口/研究者待填模板）→ `reports/dossiers/<code>-<名称>.md`。
+- **CLI/版本**：`__version__ = 0.14.0`；`serve`/`dashboard` 输出新字段；`tests/test_v014.py` 新增 21 例（触发语义/校验/迁移/lint/dossier/CLI）。
+
+### Verified
+
+- `python -m unittest discover -s tests -q`：104 例通过；`node --check frontend/app.js`、`compileall` 通过。
+- 真实库：`python -m backend dossier --all` 生成 33 份证据包；`python -m backend lint` 输出 error 0 / warn 101（其中 L11：16/19 只配置触发的基金都用 `nav_above`）；`python -m backend dashboard` 成功；8765 看板重启后 `/api/overview` 返回新字段（`rule_family/evidence/invalidation/review_triggers/as_of`、`triggers[].lookback/pct/extreme_nav/metric_pct`）。
+
 ## [Unreleased] — 2026-12-25 — 策略触发事件落库与历史回补（修补漏看买点）
 
 ### Added

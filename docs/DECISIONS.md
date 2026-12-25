@@ -275,3 +275,17 @@
   - 运行可靠性：把 `FundSentinel` 计划任务改为“错过后尽快补跑”（`StartWhenAvailable`），并考虑净值未出时的重试/次日补推；提供 `--dry-run` 与 mock 测试验证消息、去重与失败重试。
 - **备选**：直接把历史触发也当作 `action_kind=buy`（会把过期买点包装成今日追买信号，风险更大）；每日把全部触发重复推送（会反复打扰）；只在 `daily` 里记事件、不在打开看板时回补（首次升级/断档无法补漏）；把事件塞进 `signal` 表复用推送（`signal` 语义是规则引擎信号且被 `KNOWN_RULE_IDS` 过滤，混用会污染规则冷却与去重）。
 - **后果**：用户即使漏看某一天，之后打开看板仍能看到“哪天触发过、当时净值和计划金额”，且不会被误导为今天还可追；后续飞书推送可直接以事件表为准，不需要重塑策略引擎。代价是首次升级会补记最近 90 天内的历史触发，策略卡会多一行历史提示；同时 `GET /api/overview` 带一次幂等小写入，需要保持数据库可写。
+
+## D024 逐只策略研究基础设施：触发词表扩展、证据/失效/复核字段、lint 与 dossier 证据包（v0.14.0）
+
+- **状态**：已采纳（2026-12-25）
+- **背景**：用户指出当前逐只策略“一大片都是站上均线/nav_above”，担心靠多个 AI 对话分别写策略会要么死板、要么迎合用户，而不是基于历史数据与当下信息。核对真实 `config/strategy.yaml`：33 只基金中 19 只配置了触发条件，`lint` 统计 16/19 只都使用 `nav_above`（同质化 ≥80%），且全部缺少规则族、证据、失效条件与证据日期。同时现有触发词表只有 `nav_above / nav_below / ma_above` 三种，无法表达“回撤分档买入”“自低点反弹减仓”“跌破均线退出”等常用单只规则。
+- **决策**：本轮先建“1 个组合层 + N 份专项研究单 + 程序闸门”里的程序底座，不改用户真实 `strategy.yaml`：
+  - **触发词表扩展**（`config.py / strategy.py / db.py`）：新增 `ma_below`（连续 N 日收于均线下方）、`drawdown_below`（自近 `lookback` 日高点回撤 ≥ `pct`）、`rebound_above`（自近 `lookback` 日低点反弹 ≥ `pct`）；沿用“首次达标/穿越记一次、之后不追、回到阈值内再达标再记”的语义；区间条件至少 20 条净值、可不足 lookback 用现有窗口。`_trigger_key` 纳入 `lookback/pct`；`strategy_trigger_event` 增加 `lookback/pct` 两列（迁移版本 4，幂等 `ALTER TABLE`）；`threshold_nav` 语义统一为“触发价”（高点×(1−pct) 或 低点×(1+pct)）；`_evaluate_trigger` 输出 `lookback/pct/extreme_nav/metric_pct`；`plan_text`、前端策略卡/详情触发卡同步展示新条件。
+  - **策略研究字段**（`config.py / strategy.py / frontend/app.js`）：`strategy.yaml` 的每只基金可选增加 `rule_family / evidence / invalidation / review_triggers / as_of`，加载时校验类型/日期；`build_strategies` 透传到 `strategies[]`，策略卡“完整规则”折叠区展示规则族、失效条件、复核触发、证据与日期。
+  - **`backend/lint.py` + `python -m backend lint [--json]`**：纯配置检查。L02 重复触发（error）、L03 缺 `rule_family`、L04 缺 `evidence`、L05 缺 `invalidation`、L06 买入触发金额合计超 `budget_yuan`、L07 非网格角色配 `grid_budget`、L08 观察仓配买入触发、L09 条件 >6 条、L10 证据日期超两个复核周期、L11 同质化（≥80% 配置触发的基金用同一 kind）、L01 孤儿配置；无问题返回 L00 info。
+  - **`backend/dossier.py` + `python -m backend dossier <code> [--all] [--out DIR] [--stdout]`**：只读 DB + 配置生成单只 Markdown 证据包，字段全部带数据日期与来源：身份/角色/仓位提醒、持仓与组合背景、净值统计（区间收益、最大回撤峰谷、年化波动、250 日高低点与回撤/反弹、MA20/60/120/250）、指数估值最新快照、与其它持仓的近 250 日收益相关系数 top5、当前策略原文与触发条件/实时状态/历史触发事件、按角色给出的规则族候选与当前支持词表、**数据缺口**（经理/规模/持仓/费率/限购/估值历史序列明确标缺，不脑补）、**研究者待填** YAML 与四问。默认写 `reports/dossiers/<code>-<名称>.md`（`reports/` 已忽略）。
+  - **明确延后**：PE/PB 历史分位类 trigger（DB 只有估值快照、无历史序列，不能假装有分位变化）；触发条件历史回测闸门与前向跟踪（需 v0.15 回测引擎）；多 AI 专项研究会话由用户自行按 dossier 逐只开展，程序不调用外部 AI。
+  - 版本 `0.13.2 → 0.14.0`；`config/strategy.example.yaml` 补新字段/新 kind 示例；文档同步 API/DATABASE/ARCHITECTURE/ROADMAP/README/CHANGELOG/DECISIONS。
+- **备选**：让 AI 在单次对话里一次性重写全部 33 只（上下文太长、缺乏证据约束、容易互相抄成同一套）；先做回测再扩词表（没有可配置的新规则族，回测样本仍然只有均线/nav）；直接给现有触发全部加“失效条件”自动改写（会替用户编造研究结论，违反“无指令不改个人配置”）。
+- **后果**：规则表达力从 3 种扩到 6 种，可以写出“回撤分档买 + 反弹分批兑现 + 跌破均线退出”的差异化策略；`lint` 把“拍脑袋/同质化/无失效条件”变成可度量告警（当前真实配置 warn 101 / error 0），`dossier` 让每只基金的研究从同一份可追溯事实出发。代价是新增 2 个 CLI 命令与 1 个新表列迁移；新触发参数仍需人工用 `dossier` 数据测算，程序不会替用户决定 `pct/lookback`。

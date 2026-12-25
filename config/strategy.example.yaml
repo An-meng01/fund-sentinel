@@ -22,12 +22,26 @@ limited_dca_codes: []           # 限购基金代码：只定投、不设网格�
 # buy_rule / sell_rule / exit_rule: 策略卡中展示的规则说明（文本）。
 # indicators:  观察指标列表（文本）。
 #
+# 策略研究字段（v0.14，可选但强烈建议；python -m backend lint 会提示缺失）：
+#   rule_family:      规则族名称（如 rebound_tranche / trend_confirm / hold_carry）
+#   as_of:            证据日期 YYYY-MM-DD（超过两个 review_days 未复核会告警）
+#   evidence:         支持该规则族的事实列表（事实+来源+日期；区分事实/推测/判断）
+#   invalidation:     失效条件列表：什么事实出现后这条策略作废/必须复核
+#   review_triggers:  复核触发列表（如季报发布、限购变化、经理变更）
+# 改策略前先运行 `python -m backend dossier <代码>` 生成证据包，按末尾“研究者待填”补齐。
+#
 # triggers: 逐只自定义触发条件（可选，优先于通用状态给出具体买卖提示）
 #   side: buy | sell
-#   kind: nav_below（净值回落到阈值）| nav_above（净值站上阈值）
-#         | ma_above（连续 N 日站上均线，仅达标当天触发一次）
-#   nav / ma / days / amount_yuan / ratio / label
-#   买入必须写 amount_yuan；卖出写 amount_yuan 或 ratio 二选一。
+#   kind: nav_below（净值回落到阈值）| nav_above（净值涨到阈值）
+#         | ma_above（连续 days 日站上 MA ma）| ma_below（连续 days 日收于 MA ma 下方）
+#         | drawdown_below（自近 lookback 日高点回撤 ≥ pct）| rebound_above（自近 lookback 日低点反弹 ≥ pct）
+#   参数：
+#     nav_above / nav_below: nav
+#     ma_above / ma_below:   ma（5/10/20/30/60/120/200/250）、days（默认 3，1~60）
+#     drawdown_below / rebound_above: lookback（10~250 个交易日）、pct（(0, 0.5] 小数，0.12 = 12%）
+#     amount_yuan / ratio / label 通用：买入必须写 amount_yuan；卖出写 amount_yuan 或 ratio 二选一。
+#   全部条件采用“首次达标/穿越”语义：只在达标当天触发一次，之后显示“已…（不追）”，
+#   回撤/反弹回到阈值内后再次达标会记新事件。
 funds:
   "000001": { role: core_value, grid_budget: 1000 }
   "000002":
@@ -43,10 +57,21 @@ funds:
     sell_rule: "反弹至压力位减 1/3，不一次清仓"
     exit_rule: "跌破趋势且逻辑破坏时退出"
     budget_yuan: 500
+    rule_family: "slow_grid + drawdown_tranche"
+    as_of: "2026-12-23"
+    evidence:
+      - "示例：指数近 250 日回撤 -18%，波动率 23%（本地净值统计 2026-12-23）"
+      - "示例：行业政策/景气证据需另行补充来源与日期"
+    invalidation:
+      - "示例：指数编制规则或基金跟踪误差显著恶化"
+      - "示例：回撤超过 30% 且行业逻辑破坏"
+    review_triggers: ["季报发布后", "单季跟踪误差 > 2%"]
     triggers:
       - { side: buy, kind: nav_below, nav: 0.90, amount_yuan: 100, label: "回踩 0.90 买入" }
+      - { side: buy, kind: drawdown_below, lookback: 60, pct: 0.12, amount_yuan: 100, label: "较近60日高点回撤12%买入" }
       - { side: buy, kind: ma_above, ma: 60, days: 3, amount_yuan: 100, label: "站上 MA60 站稳 3 日" }
-      - { side: sell, kind: nav_above, nav: 1.20, ratio: 0.33, label: "1.20 附近减 1/3" }
+      - { side: sell, kind: rebound_above, lookback: 60, pct: 0.10, ratio: 0.33, label: "自近60日低点反弹10%减1/3" }
+      - { side: sell, kind: ma_below, ma: 60, days: 5, ratio: 0.33, label: "连续5日收于MA60下方减1/3" }
   "000003": { role: gold, grid_budget: 1000, grid_step: 0.12 }
   "000004": { role: dca_limited }
   "000005": { role: bond }
@@ -60,7 +85,17 @@ funds:
     buy_rule: "季报后逻辑未破坏且站上 MA60 再分档加仓"
     sell_rule: "反弹至自身压力位/目标位分批减仓；仓位上限只提醒，不等于卖出指令"
     exit_rule: "经理变更 / 风格漂移 / 逻辑破坏退出"
+    rule_family: "rebound_tranche"
+    as_of: "2026-12-23"
+    evidence:
+      - "示例：近一年最大回撤 -22%，当前较近 250 日高点 -15%（本地净值统计）"
+      - "示例：主动基金无指数估值，需季报补充经理/持仓/风格证据"
+    invalidation:
+      - "示例：基金经理离任或前十大持仓风格漂移"
+      - "示例：连续 2 季跑输同类"
+    review_triggers: ["季报发布后", "经理变更公告"]
     budget_yuan: 1000
     triggers:
+      - { side: sell, kind: rebound_above, lookback: 120, pct: 0.08, ratio: 0.2, label: "自近120日低点反弹8%减20%" }
       - { side: buy, kind: ma_above, ma: 60, days: 5, amount_yuan: 100, label: "站上 MA60 站稳 5 日" }
   "000007": { role: watch, max_weight: 0.01 }

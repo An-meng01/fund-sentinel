@@ -164,15 +164,25 @@
 
 **验收（已达成 2026-12-24）**：75 个离线测试全部通过；`node --check frontend/app.js`、`python -m compileall -q backend tests` 通过。
 
-### v0.14 回测与自建分位
+### v0.14.0 策略研究基础设施：触发词表扩展 + 证据/失效/复核字段 + lint + dossier（2026-12-25 已完成）
 
-- [ ] 历史信号回测：按交易日向前重放 `run_rules`，对 `valuation_dca` / `grid` / `take_profit` / `active_review` 输出信号次数与后续收益，和普通定投基线比较
-- [ ] 基于每日 `index_eva` 沉淀数据自建滚动 PE 分位，提供与蛋卷分位并列对比
+- [x] 触发词表扩展：`ma_below`（连续 N 日收于均线下方）、`drawdown_below`（自近 lookback 日高点回撤 ≥ pct）、`rebound_above`（自近 lookback 日低点反弹 ≥ pct）；沿用“首次达标记一次、不追”语义；`strategy_trigger_event` 增加 `lookback/pct` 列（迁移版本 4）
+- [x] 策略 schema 增加可选研究字段：`rule_family / evidence / invalidation / review_triggers / as_of`；`build_strategies` 透传给前端“完整规则”折叠区
+- [x] `python -m backend lint`：重复触发（error）、缺规则族/证据/失效条件、买入触发合计超预算、角色与网格不匹配、观察仓配买入、条件过多、孤儿配置、证据过期、同质化（≥80% 基金用同一 kind）
+- [x] `python -m backend dossier <code> [--all] [--out DIR] [--stdout]`：输出净值统计/均线/回撤/波动/相关性/估值快照/当前策略与触发/规则族候选/数据缺口/研究者待填模板 → `reports/dossiers/*.md`
+- [x] 真实配置未改：`lint` 对现有 33 只基金报 warn 101 / error 0（同质化 16/19 只基金用 `nav_above`），待专只研究会话按 dossier 逐只补齐
+- [x] 测试 104 例通过（新增 `tests/test_v014.py` 21 例）；真实库生成 33 份证据包；看板已重启验证 `/api/overview` 新字段
+
+### v0.15 回测闸门、PE 历史分位与前向跟踪
+
+- [ ] 历史信号回测：按交易日向前重放 `run_rules` 与自定义 `triggers`，对 `valuation_dca` / `grid` / `take_profit` / `active_review` / 逐只 trigger 输出信号次数与后续收益，和普通定投基线比较；作为改策略的“回测闸门”
+- [ ] 基于每日 `index_eva` 沉淀数据自建滚动 PE 分位，提供与蛋卷分位并列对比；具备历史序列后再加入 `pe_below / pe_above` 类 trigger
+- [ ] 前向跟踪（forward tracking）：记录策略版本（规则族/证据日期）→ 逐日评估触发与假设收益，到期自动提醒复核
 - [ ] 回测结果输出到 `reports/backtest-*.md` 或看板新页签；明确"历史不代表未来"
 
 **验收**：给定 2024–2026 数据输出可复算的统计；结果不依赖网络；文档注明数据窗口与局限。
 
-### v0.15 资金规划与报表增强
+### v0.16 资金规划与报表增强
 
 - [ ] 加仓预算分配器：输入当月新增资金，结合低配大类、估值档位、仓位上限输出分配建议表
 - [ ] 周报/月报汇总（收益变化、信号回顾、配置漂移）
