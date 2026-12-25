@@ -55,10 +55,12 @@
 - [ ] v0.14 自建指数 PE 历史分位（基于每日 `index_eva` 沉淀）
 - [ ] v0.15 加仓预算分配器（输入每月新增金额 → 按低配/估值/仓位上限输出分配表）
 - [ ] v0.15 周报/月报汇总、前端预算可视化与历史报告浏览
+- [ ] 飞书策略触发事件推送（v0.14 候选，待用户确认并自行提供飞书自定义机器人 webhook）：按 D023 方案扩展 `notify.py`，仅推送“触发日==最新净值日”的当日 buy/sell 事件、按日 digest、失败重试与幂等；历史回补不推买入；事件表补 `notified_at / notify_status / notify_error`；`notify.enabled=false` 与 webhook 保持本地忽略配置，启用前不修改系统计划任务。
 - [ ] 数据源健康检查与抓取连续失败告警（v0.12 数据状态已提供基础）
-- [ ] 分析增强：策略触发条件回放、目标组合对比、体检阈值可配置、网页端恢复备份（误操作保护）
+- [ ] 分析增强：策略触发条件回放（可复用 `strategy_trigger_event`）、目标组合对比、体检阈值可配置、网页端恢复备份（误操作保护）
 
 ## 已完成（最近，供追溯）
+- [x] **策略触发事件落库与历史回补（2026-12-25）**：新增 `strategy_trigger_event` 表（迁移版本 3，唯一约束防重）；`strategy.sync_trigger_events` 扫最近 260 条净值回补最近 90 自然日触发日，`run_update / run_check / run_report / write_dashboard_static / GET /api/overview` 均幂等调用；只有触发日==最新净值日显示当日买/卖动作，更早显示“历史触发（已过当时买点，不追）”；策略卡 `trigger-event-hint`、详情触发卡 `fd-trigger-event` 与右栏“策略触发记录（最近 5 条）”；真实库先备份（`backups/fund-sentinel-20261225-141953.zip`）再迁移回补 48 条（14 只基金），`015868 国泰海通中证1000指数增强C` 补记 2026-12-02 与 2026-12-10；服务 PID 39492，静态快照已重生成；新增 `tests/test_trigger_events.py` 7 例（总 83 例通过）；实时/离线 Chrome 验证 0 错误；D023、DATABASE/API/ARCHITECTURE/PRODUCT/README/CHANGELOG 与本轮四件套同步；飞书推送仅规划未实现。
 - [x] **前端体验优化（2026-12-25）**：`config.fund_type_info` 统一基金类型（债基/指数基金/主动基金/黄金商品，指数增强子类型）并写入持仓/策略；详情页顶部为网格基金展示每档“买入线 → 金额 / 买入后反弹一格卖出线 → 金额”的买卖时机卡片，同时有自定义触发时分“策略触发/网格档位”，移除页尾重复网格值；策略卡片显示基金类型与网格卖出参考，未登记定投计划时 what-if 改为不扣款提示；策略页新增类型 × 操作（适合买入/适合卖出/可定投/等待/复核/网格）二维筛选，持仓页新增类型筛选；详情返回恢复滚动位置与筛选状态（含刷新详情后返回）；真实数据/Chrome DevTools 交互/390px 响应式验证通过，76 例离线测试通过，静态快照与文档同步。
 - [x] **目标配置确认（2026-12-25）**：用户确认总账户目标 债券 49.21%（含独立债基安全垫，金额仅本地）、宽基与价值 18.29%、海外 QDII 18.96%、行业主题 6.77%、黄金 6.77%；`config/funds.yaml` 已更新 `category_targets`、`category_labels`（宽基与价值/行业主题），并将 023918、022720 从行业主题归入 `a_core`；`reports/dashboard.html` 已重生成，实时 `/api/overview` 已反映新目标；当前快照债券 49.39%、宽基与价值 12.74%、行业主题 17.21%、海外 17.10%、黄金 3.56%。
 - [x] **v0.13.2 仓位上限仅提醒 + 显式预算口径 + 网格同步**（2026-12-24）：所有角色取消 `max_weight` 自动减仓与买入截断；`max_weight` 只生成独立 `position_alert`；未配置 `budget_yuan` 时 `budget_basis="none"`；`rule_grid` 不再按上限拦截/削减档位；`active_cap_alert` 文案；测试 75 通过；真实只读构建 33 只策略、`/api/overview` 200、静态快照重生成、本地 8765 服务重启（PID 19396）；API/ARCHITECTURE/PRODUCT/DATABASE/README/DECISIONS D022/ROADMAP/四件套同步。

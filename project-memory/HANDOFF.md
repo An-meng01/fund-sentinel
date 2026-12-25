@@ -2,11 +2,11 @@
 
 > 用途：新会话 / 下一个 AI 从这里快速接手，不必回读历史对话。
 > 最后更新：2026-12-25
-> 交接时仓库状态：v0.13.2 + 前端体验优化（网格基金顶部买卖时机、基金类型/操作筛选、详情返回恢复滚动与筛选；最新提交见 `git log --oneline -5`；当前工作区含用户未提交的前端重设计改动，勿回退）。此前 v0.13.2 仓位上限仅提醒 + 显式预算口径 + 网格同步、v0.13.1 单只基金投资规划 + 均线/触发价可视化、v0.13.0 基金详情页、v0.12.0 组合分析/体检 + 数据状态 + 备份恢复 + 策略 what-if + 前端源拆分与分析页、v0.11.0 逐只策略 2.0、v0.10.1 技术审计修复、v0.10 自动确认 + 费率 + 顶部多展示页。
+> 交接时仓库状态：v0.13.2 + 前端体验优化 + 策略触发事件回补（`strategy_trigger_event` 表、最近 90 天历史回补、策略卡/详情页触发记录；83 个离线测试；最新提交见 `git log --oneline -5`；`AGENTS.md` 用户既有改动与未跟踪 `FRONTEND_DESIGN_REFERENCE.md`、`ZFUNDPILOT_REFERENCE.md` 勿提交勿回退）。此前 v0.13.2 仓位上限仅提醒 + 显式预算口径 + 网格同步、v0.13.1 单只基金投资规划 + 均线/触发价可视化、v0.13.0 基金详情页、v0.12.0 组合分析/体检 + 数据状态 + 备份恢复 + 策略 what-if + 前端源拆分与分析页、v0.11.0 逐只策略 2.0、v0.10.1 技术审计修复、v0.10 自动确认 + 费率 + 顶部多展示页。
 
 ## 1. 一句话现状
 
-基金哨兵是本地 Python 3.14 + SQLite + 原生前端的个人基金监控工具；已支持 33 只多平台持仓（支付宝 + 天天基金，含在途金额）、交易账本 `ledger.py`、定投计划（每日/每周/每月自动写入在途，幂等）、逐只策略引擎 `strategy.py`（7 种角色、慢网格锚点与三档、逐只画像/规则文本、自定义触发、显式预算、独立仓位提醒、what-if、大类超配不冻结单只策略、限购基金只定投不网格）、六类规则、日报、低位指数雷达与本地 Web 看板（六页：总览/分析/持仓/策略/交易/定投 + 独立基金详情子路由 `#/fund/<code>`）；v0.13.2 所有角色超过 `max_weight` 都只做独立 `position_alert`（不覆盖策略、不自动减仓、不阻断/截断买入），未配置 `budget_yuan` 时 `budget_basis="none"`；`rule_grid` 不再按仓位上限拦截或削减档位。真实库已有 6 条有效交易流水（12-23 四笔已自动确认、12-24 两笔在途），尚未登记定投计划。2026-12-25 用户已确认总账户目标配置：债券 49.21%（含独立债基安全垫，金额仅本地）、宽基与价值 18.29%、海外 QDII 18.96%、行业主题 6.77%、黄金 6.77%；`config/funds.yaml` 已更新 `category_targets` 与 `category_labels`，023918、022720 已归入 `a_core`；当前快照债券 49.39%、宽基与价值 12.74%、行业主题 17.21%、海外 17.10%、黄金 3.56%。待确认：1 万元安全垫具体放在哪只债基、14 只行业主题基金最终名单与逐只策略。2026-12-25 前端体验优化：新增统一 `fund_type`（持仓/策略输出）、网格 `levels[].sell_nav`/`grid_open_levels`；详情页顶部按档展示网格买入/卖出时机，策略卡显示基金类型与网格卖出参考，未登记定投计划时 what-if 不再显示 0→0；策略页支持类型 × 操作二维筛选（适合买入/适合卖出独立），持仓页支持类型筛选；详情返回恢复原滚动位置与筛选（刷新详情后返回也可恢复）；76 例离线测试通过，Chrome DevTools 真实交互验证 0 错误、390px 无横向溢出；本地看板单一进程 PID 9228；`reports/dashboard.html` 已重生成，docs/API、docs/PRODUCT 与四件套同步。
+基金哨兵是本地 Python 3.14 + SQLite + 原生前端的个人基金监控工具；已支持 33 只多平台持仓（支付宝 + 天天基金，含在途金额）、交易账本 `ledger.py`、定投计划（每日/每周/每月自动写入在途，幂等）、逐只策略引擎 `strategy.py`（7 种角色、慢网格锚点与三档、逐只画像/规则文本、自定义触发、显式预算、独立仓位提醒、what-if、大类超配不冻结单只策略、限购基金只定投不网格）、六类规则、日报、低位指数雷达与本地 Web 看板（六页：总览/分析/持仓/策略/交易/定投 + 独立基金详情子路由 `#/fund/<code>`）；v0.13.2 所有角色超过 `max_weight` 都只做独立 `position_alert`（不覆盖策略、不自动减仓、不阻断/截断买入），未配置 `budget_yuan` 时 `budget_basis="none"`；`rule_grid` 不再按仓位上限拦截或削减档位。真实库已有 6 条有效交易流水（12-23 四笔已自动确认、12-24 两笔在途），尚未登记定投计划。2026-12-25 用户已确认总账户目标配置：债券 49.21%（含独立债基安全垫，金额仅本地）、宽基与价值 18.29%、海外 QDII 18.96%、行业主题 6.77%、黄金 6.77%；`config/funds.yaml` 已更新 `category_targets` 与 `category_labels`，023918、022720 已归入 `a_core`；当前快照债券 49.39%、宽基与价值 12.74%、行业主题 17.21%、海外 17.10%、黄金 3.56%。待确认：1 万元安全垫具体放在哪只债基、14 只行业主题基金最终名单与逐只策略。2026-12-25 前端体验优化：新增统一 `fund_type`（持仓/策略输出）、网格 `levels[].sell_nav`/`grid_open_levels`；详情页顶部按档展示网格买入/卖出时机，策略卡显示基金类型与网格卖出参考，未登记定投计划时 what-if 不再显示 0→0；策略页支持类型 × 操作二维筛选（适合买入/适合卖出独立），持仓页支持类型筛选；详情返回恢复原滚动位置与筛选（刷新详情后返回也可恢复）。2026-12-25 策略触发事件回补：新增 `strategy_trigger_event` 表（迁移版本 3），`sync_trigger_events` 在更新/检查/日报/静态看板/`GET /api/overview` 时幂等回补最近 90 自然日触发日；只有触发日等于最新净值日才保留当日买卖动作，更早的显示“历史触发（已过当时买点，不追）”；真实库回补前已备份并写入 48 条事件、覆盖 14 只基金；83 例离线测试通过，Chrome 验证实时/离线一致、0 错误；本地看板单一进程 PID 39492；`reports/dashboard.html` 已重生成。飞书推送本轮仅规划（D023），未启用 webhook、未改 `notify.py`。
 
 ## 2. 接手必读（按顺序）
 
@@ -15,13 +15,23 @@
 3. `project-memory/TASKS.md` —— 当前待办与待用户确认事项。
 4. 与任务相关的 `docs/`：架构看 `ARCHITECTURE.md`，表结构看 `DATABASE.md`，接口/命令看 `API.md`，决策背景看 `DECISIONS.md`，排期看 `ROADMAP.md`，架构审查看 `ARCHITECTURE_REVIEW.md`。
 
-## 3. 本轮完成了什么（2026-12-25 前端体验优化）
+## 3. 本轮完成了什么（2026-12-25 策略触发事件回补 + 飞书推送规划）
+
+- **事件落库与幂等**：`db.py` 新增 `strategy_trigger_event` 表（唯一约束 `(code, trigger_key, triggered_date)`，索引 `idx_trigger_event_code_date`）与 `insert_trigger_events / trigger_events`；`schema_migrations` 升至版本 3；`backup.py` manifest 统计新增事件数。
+- **回补与状态语义**：`strategy.py` 新增 `STRATEGY_EVENT_BACKFILL_DAYS=90`、`_trigger_key / _nav_bars / _trigger_events_in_series / sync_trigger_events / _event_out`；`sync_trigger_events` 扫最近 260 条净值，回补最近 90 自然日所有历史触发日；`build_strategies` 仍纯读取，附加 `trigger_events / trigger_event_count` 与每条触发的 `events / last_event / last_triggered_date / last_triggered_today`；触发日==最新净值日才保留 `buy/sell` 当日动作，更早触发改为只展示“历史触发（已过当时买点，不追）”，避免漏看后追买。
+- **调用链**：`tasks.run_update / run_check / run_report`、`dashboard.write_dashboard_static`、`web.py GET /api/overview` 都调用 `sync_trigger_events`；`run_task` / CLI `update`、`check` 输出新增事件数。
+- **前端展示**：策略卡新增 `.trigger-event-hint`（最近触发日期、当日/历史状态、共 N 条）；详情触发卡新增 `fd-trigger-event` 历史提示；详情右栏“计划、信号与记录”新增“策略触发记录（最近 5 条）”。
+- **真实库验证**：先备份 `backups/fund-sentinel-20261225-141953.zip`（971.9 KB），重启 8765 服务为 PID 39492；`GET /api/overview` 触发迁移并回补 48 条（14 只策略基金），重复请求仍为 48；最新净值日 2026-12-24 当日事件仅 `024203 永赢制造升级智选混合C` 突破1.36（20日高）买入；`015868 国泰海通中证1000指数增强C` 有 2026-12-02、2026-12-10 两条历史触发；静态快照 775,810 bytes（2026-12-25 14:20:25）已含记录；Chrome CDP 实时/离线验证 0 JS 错误，14 个 `.trigger-event-hint`。
+- **测试与文档**：新增 `tests/test_trigger_events.py` 7 例（总 83 例通过）；`tests/test_v013.py` 补充事件渲染标记；同步 DATABASE、API、ARCHITECTURE、PRODUCT、DECISIONS D023、CHANGELOG、README、CURRENT_STATE、TASKS、HANDOFF。
+- **飞书推送（仅规划）**：设计记录在 `docs/DECISIONS.md` D023；事件表预留 `notified_at / notify_status / notify_error` 字段规划（当前表尚未加列）；只推“触发日==最新净值日”的当日事件，历史回补不推买入；按日 digest、失败重试与幂等；webhook/secret 只放本地忽略配置；`notify.enabled=false`、webhook 为空；计划任务 `FundSentinel` 仍为 Interactive only，待推正式接入时改 `StartWhenAvailable`。
+
+## 3.1 前序：2026-12-25 前端体验优化
 - **统一分类与网格卖出线**：`config.fund_type_info` 统一 `bond/index/active/gold`（含指数增强子类型，不按 `tracked_index` 误判主动基金），`dashboard.positions[]` 与 `strategy.strategies[]` 输出 `fund_type/fund_type_label/fund_subtype_label`；`strategy.levels[]` 增加 `sell_nav`，顶层增加 `grid_open_levels`。
 - **网格基金顶部买卖时机**：详情页「什么时候买 / 什么时候卖」新增 `.grid-trigger` 卡片（每档买入线/金额 + 买入后反弹一格卖出线/金额 + 当前净值/较现价幅度/状态），013309 等混合策略分“策略触发/网格档位”；移除页尾重复网格值；策略卡显示基金类型与卖出参考；DCA 金额为 0 时 what-if 改为“登记定投计划后生效，当前不扣款”。
 - **筛选与返回定位**：策略页类型（全部/债基/指数基金/主动基金/黄金商品）× 操作（全部/适合买入/适合卖出/可定投/等待持有/复核清理/网格），持仓页类型筛选；返回时通过 `state.pageScroll + sessionStorage` 恢复滚动位置与筛选，应用内优先 `history.back()`，刷新详情后返回也能恢复。
 - **验证与文档**：76 例离线测试通过；真实库 33 只类型分布 `index 14（增强 1）/ active 11 / bond 6 / gold 2`；Chrome DevTools 验证策略/持仓筛选、013304/013309 网格卡片、策略 900px/持仓 700px/刷新后 650px 滚动恢复、390px 三页无横向溢出、0 console error；静态快照重生成，本地 8765 仅保留 PID 9228；API/PRODUCT/四件套同步。
 
-## 3.1 前序：v0.13.2 仓位上限仅提醒 + 显式预算口径 + 网格同步（2026-12-24）
+## 3.2 前序：v0.13.2 仓位上限仅提醒 + 显式预算口径 + 网格同步（2026-12-24）
 - **所有角色取消超限自动减仓**：`strategy.py` 删除 `core_value/grid/gold` 自动“超上限减仓”分支与买入截断；`max_weight` 只生成独立 `position_alert`，不覆盖主结论；`what_if.will_exceed_cap` 继续展示执行后是否越过提醒线。
 - **预算只认显式 `budget_yuan`**：未配置时 `budget_basis="none"`、`strategy_budget_yuan/budget_used_yuan/budget_remaining_yuan=None`、`trigger_budget=inf`，买入触发不因仓位上限被 `budget_blocked` 或截断；`what_if` 支持预算字段为 `None`。
 - **网格规则同步**：`rules.rule_grid` 删除 `max_weight`/全局 `position_cap` 的拦截与金额削减，只保留估值与止盈冲突约束；`position_cap` 规则继续独立提醒；`rule_active_review` 超上限动作改为 `active_cap_alert`（`presenters.py` 新增标签，保留旧 `active_trim` 兼容历史信号）。
