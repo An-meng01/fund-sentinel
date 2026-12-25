@@ -104,6 +104,27 @@ CREATE TABLE IF NOT EXISTS dca_exec (
     FOREIGN KEY (txn_id) REFERENCES txn(id)
 );
 CREATE INDEX IF NOT EXISTS idx_dca_exec_plan ON dca_exec(plan_id, date);
+
+CREATE TABLE IF NOT EXISTS strategy_trigger_event (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL,
+    trigger_key TEXT NOT NULL,
+    trigger_idx INTEGER NOT NULL DEFAULT 0,
+    side TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    ma INTEGER,
+    days INTEGER,
+    triggered_date TEXT NOT NULL,
+    nav REAL NOT NULL,
+    threshold_nav REAL,
+    raw_amount_yuan REAL NOT NULL DEFAULT 0,
+    ratio REAL,
+    created_at TEXT NOT NULL,
+    UNIQUE (code, trigger_key, triggered_date)
+);
+CREATE INDEX IF NOT EXISTS idx_trigger_event_code_date ON strategy_trigger_event(code, triggered_date);
+
 CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY,
     applied_at TEXT NOT NULL
@@ -172,7 +193,7 @@ class Database:
         self.conn.execute("UPDATE signal SET status='archived' WHERE rule_id='drawdown_buy' AND status='new'")
         self.conn.execute("DELETE FROM rule_state WHERE rule_id='drawdown_buy'")
         # 已应用迁移版本号（后续加列/数据迁移按增量版本追加，幂等记录）。
-        for version in (1, 2):
+        for version in (1, 2, 3):
             self.conn.execute(
                 "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES(?, ?)",
                 (version, now_str()),
@@ -317,6 +338,51 @@ class Database:
 
     def signal_dates(self) -> list[str]:
         return [r[0] for r in self.conn.execute("SELECT DISTINCT date FROM signal ORDER BY date DESC").fetchall()]
+
+    # ---------- 策略自定义触发事件 ----------
+    def insert_trigger_events(self, events: list[dict]) -> int:
+        """批量幂等写入策略触发事件；同一基金/条件/触发日只记一次。返回新增条数。"""
+        if not events:
+            return 0
+        before = int(self.conn.execute("SELECT COUNT(*) FROM strategy_trigger_event").fetchone()[0])
+        self.conn.executemany(
+            "INSERT OR IGNORE INTO strategy_trigger_event("
+            "code, trigger_key, trigger_idx, side, kind, label, ma, days, triggered_date, "
+            "nav, threshold_nav, raw_amount_yuan, ratio, created_at"
+            ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [
+                (
+                    e["code"], e["trigger_key"], int(e.get("trigger_idx") or 0), e["side"], e["kind"],
+                    str(e.get("label") or ""), e.get("ma"), e.get("days"), e["triggered_date"],
+                    float(e["nav"]), e.get("threshold_nav"),
+                    float(e.get("raw_amount_yuan") or 0.0), e.get("ratio"), now_str(),
+                )
+                for e in events
+            ],
+        )
+        self._commit()
+        after = int(self.conn.execute("SELECT COUNT(*) FROM strategy_trigger_event").fetchone()[0])
+        return after - before
+
+    def trigger_events(
+        self,
+        codes: list[str] | set[str] | None = None,
+        limit: int | None = None,
+    ) -> list[sqlite3.Row]:
+        """按触发日倒序返回策略触发事件，可按基金代码过滤。"""
+        sql = "SELECT * FROM strategy_trigger_event"
+        params: list = []
+        if codes is not None:
+            ids = sorted({str(x) for x in codes})
+            if not ids:
+                return []
+            sql += f" WHERE code IN ({','.join('?' for _ in ids)})"
+            params.extend(ids)
+        sql += " ORDER BY triggered_date DESC, id DESC"
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(int(limit))
+        return list(self.conn.execute(sql, params).fetchall())
 
     # ---------- 规则状态 ----------
     def get_state(self, rule_id: str, key: str) -> dict | None:

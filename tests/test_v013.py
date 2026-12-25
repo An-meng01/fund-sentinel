@@ -36,6 +36,10 @@ class TestFundDetailShell(unittest.TestCase):
             "function movingAverage",
             "fd-trigger-line",
             "什么时候买 / 什么时候卖",
+            "策略触发记录",
+            "fundTriggerHistoryNote",
+            "strategyEventHintHtml",
+            "trigger-event-hint",
         ):
             self.assertIn(marker, html, marker)
         self.assertNotIn("__STYLE__", html)

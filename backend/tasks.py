@@ -58,8 +58,19 @@ def run_update(db: Database, cfg: Config) -> dict:
         logging.getLogger("update").warning("指数估值抓取失败：%s", exc)
     run_date = datetime.now().strftime("%Y-%m-%d")
     status = "ok" if not fail_funds else ("partial" if ok_funds else "failed")
-    db.log_run("update", run_date, status, f"nav_ok={len(ok_funds)} nav_fail={len(fail_funds)} eva={eva_count} eva_err={eva_err}")
-    return {"ok_funds": ok_funds, "fail_funds": fail_funds, "nav_rows": nav_rows_total, "eva_count": eva_count, "eva_err": eva_err}
+    trigger_events = strategy.sync_trigger_events(db, cfg)
+    db.log_run(
+        "update", run_date, status,
+        f"nav_ok={len(ok_funds)} nav_fail={len(fail_funds)} eva={eva_count} eva_err={eva_err} trigger_events={trigger_events['inserted']}",
+    )
+    return {
+        "ok_funds": ok_funds,
+        "fail_funds": fail_funds,
+        "nav_rows": nav_rows_total,
+        "eva_count": eva_count,
+        "eva_err": eva_err,
+        "trigger_events": trigger_events,
+    }
 
 
 def run_check(db: Database, cfg: Config, date: str | None = None, supersede: bool = False) -> dict:
@@ -70,11 +81,16 @@ def run_check(db: Database, cfg: Config, date: str | None = None, supersede: boo
         db.supersede_signals(today)
     created = run_rules(db, cfg, today)
     new = [s for s in created if s["created"]]
-    db.log_run("check", datetime.now().strftime("%Y-%m-%d"), "ok", f"date={today} fired={len(new)} scanned={len(created)}")
-    return {"date": today, "created": created, "new": new}
+    trigger_events = strategy.sync_trigger_events(db, cfg)
+    db.log_run(
+        "check", datetime.now().strftime("%Y-%m-%d"), "ok",
+        f"date={today} fired={len(new)} scanned={len(created)} trigger_events={trigger_events['inserted']}",
+    )
+    return {"date": today, "created": created, "new": new, "trigger_events": trigger_events}
 
 
 def run_report(db: Database, cfg: Config, date: str | None = None) -> Path:
+    strategy.sync_trigger_events(db, cfg)
     return write_report(db, cfg, date=date)
 
 
@@ -95,7 +111,8 @@ def run_daily(db: Database, cfg: Config) -> dict:
     dc = run_dca(db, cfg)
     log.info("dca 完成（%s）：写入 %d 笔，共 %.2f 元", dc["date"], len(dc["created"]), dc["amount"])
     c = run_check(db, cfg)
-    log.info("check 完成（%s）：触发 %d 条新信号 / 扫描 %d 条", c["date"], len(c["new"]), len(c["created"]))
+    u_events = u.get("trigger_events") or c.get("trigger_events") or {}
+    log.info("check 完成（%s）：触发 %d 条新信号 / 扫描 %d 条；策略触发记录新增 %d 条", c["date"], len(c["new"]), len(c["created"]), int(u_events.get("inserted") or 0))
     for s in c["new"]:
         log.info("  [%s] %s %s", s["rule_id"], s["fund_code"], s["action"])
     path = run_report(db, cfg)
@@ -113,13 +130,14 @@ def run_daily(db: Database, cfg: Config) -> dict:
         "daily",
         datetime.now().strftime("%Y-%m-%d"),
         status,
-        f"dca={len(dc['created'])} dca_amount={dc['amount']:.2f} signals={len(c['new'])} report={path.name} push={pstatus}",
+        f"dca={len(dc['created'])} dca_amount={dc['amount']:.2f} signals={len(c['new'])} trigger_events={int(u_events.get('inserted') or 0)} report={path.name} push={pstatus}",
     )
     log.info("===== daily 结束 =====")
     return {
         "update": u,
         "dca": dc,
         "check": c,
+        "trigger_events": u_events,
         "report": path,
         "dashboard": dpath,
         "push": {"status": pstatus, "detail": pdetail},
@@ -274,15 +292,18 @@ def run_task(task: str, root: Path | str | None = None) -> dict:
                 t0 = time.time()
                 u = run_update(db, cfg)
                 write_dashboard_static(db, cfg)
+                ev_n = int((u.get("trigger_events") or {}).get("inserted") or 0)
                 msg = (
                     f"净值成功 {len(u['ok_funds'])} 只、失败 {len(u['fail_funds'])} 只；"
-                    f"指数估值 {u['eva_count']} 个（耗时 {time.time() - t0:.1f} 秒）"
+                    f"指数估值 {u['eva_count']} 个（耗时 {time.time() - t0:.1f} 秒）；"
+                    f"策略触发记录新增 {ev_n} 条"
                 )
                 return {"ok": True, "message": msg}
             if task == "check":
                 c = run_check(db, cfg)
                 write_dashboard_static(db, cfg)
-                return {"ok": True, "message": f"{c['date']} 触发 {len(c['new'])} 条新信号"}
+                ev_n = int((c.get("trigger_events") or {}).get("inserted") or 0)
+                return {"ok": True, "message": f"{c['date']} 触发 {len(c['new'])} 条新信号；策略触发记录新增 {ev_n} 条"}
             if task == "report":
                 path = run_report(db, cfg)
                 write_dashboard_static(db, cfg)
@@ -295,8 +316,10 @@ def run_task(task: str, root: Path | str | None = None) -> dict:
                 return {"ok": True, "message": dc["message"]}
             r = run_daily(db, cfg)
             u, dc, c, path = r["update"], r["dca"], r["check"], r["report"]
+            ev_n = int((r.get("trigger_events") or {}).get("inserted") or 0)
             msg = (
                 f"更新完成：净值 {len(u['ok_funds'])}/{len(u['ok_funds']) + len(u['fail_funds'])} 只，"
-                f"定投 {dc['message']}，估值 {u['eva_count']} 个，新信号 {len(c['new'])} 条，{path.name}"
+                f"定投 {dc['message']}，估值 {u['eva_count']} 个，新信号 {len(c['new'])} 条，"
+                f"策略触发记录新增 {ev_n} 条，{path.name}"
             )
             return {"ok": True, "message": msg}

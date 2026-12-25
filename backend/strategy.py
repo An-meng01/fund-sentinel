@@ -32,6 +32,8 @@ from .db import Database
 
 GRID_STATE_RULE = "strategy_grid"
 _TRANCHE_WEIGHTS = (0.20, 0.30, 0.50)
+# 首次启用 / 升级后回看多少个自然日，补记“当时触发但没看到/后台未跑”的触发日
+STRATEGY_EVENT_BACKFILL_DAYS = 90
 
 ROLE_META: dict[str, dict[str, Any]] = {
     "core_value": {
@@ -384,6 +386,140 @@ def _ma_at(values: list[float], end: int, window: int) -> float | None:
     return sum(values[end - window + 1 : end + 1]) / window
 
 
+def _trigger_key(trig: dict) -> str:
+    """自定义触发条件的稳定身份（用于事件去重；不依赖配置里的排列下标）。"""
+    side = str(trig.get("side") or "")
+    kind = str(trig.get("kind") or "")
+    if kind == "ma_above":
+        return f"{side}:ma_above:ma={int(trig.get('ma') or 0)}:days={int(trig.get('days') or 3)}"
+    return f"{side}:{kind}:nav={float(trig.get('nav') or 0.0):.4f}"
+
+
+def _nav_bars(db: Database, code: str, limit: int = 260) -> tuple[list[str], list[float]]:
+    dates: list[str] = []
+    units: list[float] = []
+    for r in db.nav_history(code, limit=limit):
+        if r["unit"] is None or float(r["unit"]) <= 0:
+            continue
+        dates.append(str(r["date"]))
+        units.append(float(r["unit"]))
+    return dates, units
+
+
+def _trigger_events_in_series(trig: dict, dates: list[str], units: list[float]) -> list[dict]:
+    """在完整净值序列里找出一个条件历史上所有“首次达标/穿越”日。
+
+    与 _evaluate_trigger 的语义保持一致：ma_above 仅连续站上第 N 天记一次，
+    之后继续站稳不重复记；跌破后重新计数。静态价位仅在向上/向下穿越当天记一次。
+    """
+    kind = str(trig.get("kind") or "")
+    out: list[dict] = []
+    if kind == "ma_above":
+        ma_window = int(trig.get("ma") or 0)
+        days = int(trig.get("days") or 3)
+        if ma_window <= 0 or days <= 0:
+            return out
+        streak = 0
+        for end in range(len(units)):
+            m = _ma_at(units, end, ma_window)
+            if m is None or units[end] < m:
+                streak = 0
+                continue
+            streak += 1
+            if streak == days:
+                out.append({"triggered_date": dates[end], "nav": round(units[end], 4), "threshold_nav": round(m, 4)})
+        return out
+    if kind in ("nav_above", "nav_below"):
+        level = float(trig.get("nav") or 0.0)
+        prev: float | None = None
+        for end, u in enumerate(units):
+            crossed = (
+                (kind == "nav_above" and u >= level and (prev is None or prev < level))
+                or (kind == "nav_below" and u <= level and (prev is None or prev > level))
+            )
+            if crossed:
+                out.append({"triggered_date": dates[end], "nav": round(u, 4), "threshold_nav": round(level, 4)})
+            prev = u
+        return out
+    return out
+
+
+def sync_trigger_events(db: Database, cfg: Config, lookback_days: int | None = None) -> dict:
+    """从本地净值历史识别并持久化最近的策略触发事件（幂等）。
+
+    看板/任务每次刷新都会调用；即使某一天没有打开看板、定时任务没跑，
+    之后补到净值也会把最近 lookback_days 天内真实发生过的触发日补记下来。
+    事件只保存触发事实，不把历史触发重新包装成“今天可追”的买入建议。
+    """
+    lookback = int(lookback_days if lookback_days is not None else STRATEGY_EVENT_BACKFILL_DAYS)
+    candidates: list[dict] = []
+    checked = 0
+    for h in cfg.holdings:
+        spec = fund_spec(cfg, h.code)
+        raw = spec.get("triggers") or []
+        if not raw:
+            continue
+        dates, units = _nav_bars(db, h.code)
+        if len(units) < 2:
+            continue
+        try:
+            latest_day = datetime.strptime(dates[-1], "%Y-%m-%d").date()
+        except ValueError:
+            continue
+        cutoff = (latest_day - timedelta(days=max(1, lookback))).isoformat()
+        for idx, trig in enumerate(raw):
+            checked += 1
+            key = _trigger_key(trig)
+            kind = str(trig.get("kind") or "")
+            side = str(trig.get("side") or "")
+            ma_window = int(trig.get("ma") or 0) if kind == "ma_above" else None
+            days = int(trig.get("days") or 3) if kind == "ma_above" else None
+            raw_amount = float(trig.get("amount_yuan") or 0.0) if trig.get("amount_yuan") is not None else 0.0
+            ratio = float(trig["ratio"]) if trig.get("ratio") is not None else None
+            for ev in _trigger_events_in_series(trig, dates, units):
+                if ev["triggered_date"] < cutoff:
+                    continue
+                candidates.append(
+                    {
+                        "code": h.code,
+                        "trigger_key": key,
+                        "trigger_idx": idx,
+                        "side": side,
+                        "kind": kind,
+                        "label": str(trig.get("label") or kind),
+                        "ma": ma_window,
+                        "days": days,
+                        "triggered_date": ev["triggered_date"],
+                        "nav": ev["nav"],
+                        "threshold_nav": ev["threshold_nav"],
+                        "raw_amount_yuan": raw_amount,
+                        "ratio": ratio,
+                    }
+                )
+    inserted = db.insert_trigger_events(candidates)
+    return {"checked": checked, "candidates": len(candidates), "inserted": inserted}
+
+
+def _event_out(row: Any, nav_date: str | None = None) -> dict:
+    is_today = bool(nav_date and str(row["triggered_date"]) == nav_date)
+    return {
+        "id": row["id"],
+        "trigger_key": row["trigger_key"],
+        "triggered_date": str(row["triggered_date"]),
+        "label": str(row["label"] or ""),
+        "side": str(row["side"] or ""),
+        "kind": str(row["kind"] or ""),
+        "ma": row["ma"],
+        "days": row["days"],
+        "nav": round(float(row["nav"]), 4),
+        "threshold_nav": round(float(row["threshold_nav"]), 4) if row["threshold_nav"] is not None else None,
+        "raw_amount_yuan": round(float(row["raw_amount_yuan"] or 0.0), 2),
+        "ratio": round(float(row["ratio"]), 4) if row["ratio"] is not None else None,
+        "created_at": str(row["created_at"]),
+        "is_today": is_today,
+    }
+
+
 def _evaluate_trigger(
     trig: dict,
     idx: int,
@@ -460,6 +596,7 @@ def _evaluate_trigger(
         distance = round(threshold / nav - 1.0, 6)
     out = {
         "idx": idx,
+        "trigger_key": _trigger_key(trig),
         "side": side,
         "kind": kind,
         "label": label,
@@ -576,6 +713,10 @@ def _wait_plan_reason(
 def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = None) -> list[dict]:
     """返回逐只基金的策略建议（纯读取，不写库；锚点状态由 rules.rule_grid 持久化）。"""
     evas = db.latest_eva_map()
+    # 预取已落库的策略触发事件（用于在卡片/详情里展示最近一次触发日，不改变当日触发的动作语义）
+    events_by_code_raw: dict[str, list[Any]] = {}
+    for row in db.trigger_events():
+        events_by_code_raw.setdefault(str(row["code"]), []).append(row)
     total = float(snap.get("total_value") or 0.0)
     today = today or snap.get("date") or datetime.now().strftime("%Y-%m-%d")
     anchor_ref = ref_date(cfg, snap)
@@ -665,6 +806,18 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
             budget_remaining = None
             trigger_budget = float("inf")
         triggers_out = _evaluate_triggers(spec, db, h.code, nav, float(mk), trigger_budget)
+        code_events = [_event_out(r, nav_date) for r in events_by_code_raw.get(h.code, [])]
+        code_events.sort(key=lambda x: (x["triggered_date"], x["id"]), reverse=True)
+        events_by_key: dict[str, list[dict]] = {}
+        for ev in code_events:
+            events_by_key.setdefault(ev["trigger_key"], []).append(ev)
+        for t in triggers_out:
+            evs = events_by_key.get(str(t.get("trigger_key") or ""), [])
+            t["events"] = evs[:5]
+            t["event_count"] = len(evs)
+            t["last_event"] = evs[0] if evs else None
+            t["last_triggered_date"] = evs[0]["triggered_date"] if evs else None
+            t["last_triggered_today"] = bool(evs and evs[0]["is_today"])
         hit_sell = next((t for t in triggers_out if t["side"] == "sell" and t["triggered"] and t["amount_yuan"] > 0), None)
         hit_buy = next((t for t in triggers_out if t["side"] == "buy" and t["triggered"] and t["amount_yuan"] > 0 and not t["budget_blocked"]), None)
         over_cap = group_weight > max_weight + 1e-9 and total > 0 and (role == "active" or spec.get("max_weight") is not None)
@@ -911,6 +1064,8 @@ def build_strategies(db: Database, cfg: Config, snap: dict, today: str | None = 
                 "thesis": thesis,
                 "indicators": indicators,
                 "triggers": triggers_out,
+                "trigger_events": code_events[:10],
+                "trigger_event_count": len(code_events),
                 "position_alert": position_alert,
                 "strategy_budget_yuan": strategy_budget,
                 "budget_used_yuan": budget_used,

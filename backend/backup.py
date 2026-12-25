@@ -64,7 +64,7 @@ def _backup_sqlite(src_path: Path, dst_path: Path) -> None:
 
 def _db_stats(conn: sqlite3.Connection) -> dict[str, int]:
     stats: dict[str, int] = {}
-    for table in ("nav", "txn", "dca_plan", "signal", "rule_state", "run_log"):
+    for table in ("nav", "txn", "dca_plan", "signal", "rule_state", "run_log", "strategy_trigger_event"):
         try:
             stats[table] = int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
         except sqlite3.Error:

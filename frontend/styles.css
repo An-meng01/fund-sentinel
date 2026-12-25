@@ -510,6 +510,10 @@ table.holdings { width: 100%; border-collapse: collapse; font-size: 13px; min-wi
 .grid-lv small { font-family: var(--font); font-size: 11px; color: var(--ink-3); margin-left: 4px; }
 .grid-sell-hint { margin-top: 6px; font-size: 12px; color: var(--ink-3); line-height: 1.65; }
 .grid-sell-hint b { color: var(--up); font-weight: 600; }
+.trigger-event-hint { margin-top: 6px; padding: 5px 9px; border-radius: 8px; border: 1px dashed var(--line); background: var(--surface-2); font-size: 12px; color: var(--ink-3); line-height: 1.65; }
+.trigger-event-hint b { color: var(--ink-2); font-weight: 600; }
+.trigger-event-hint.history { color: var(--gold); background: var(--gold-soft); border-color: color-mix(in srgb, var(--gold) 35%, transparent); }
+.trigger-event-hint.current { color: var(--accent); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
 .strat-budget { font-family: var(--num); color: var(--ink-2); }
 .strat-details { margin-top: 11px; font-size: 12px; color: var(--ink-2); line-height: 1.7; }
 .strat-details summary { cursor: pointer; color: var(--ink-3); font-size: 12px; user-select: none; }
@@ -769,6 +773,8 @@ table.holdings { width: 100%; border-collapse: collapse; font-size: 13px; min-wi
 .fd-trigger .what { font-size: 13px; color: var(--ink); font-weight: 600; line-height: 1.5; }
 .fd-trigger .meta { font-size: 12px; color: var(--ink-3); margin-top: 2px; line-height: 1.65; }
 .fd-trigger .meta b { color: var(--ink-2); font-family: var(--num); }
+.fd-trigger-event { margin-top: 5px; display: inline-block; padding: 2px 7px; border-radius: 7px; background: var(--gold-soft); color: var(--gold); font-size: 12px; line-height: 1.55; }
+.fd-trigger-event b { font-family: var(--num); font-weight: 600; }
 .fd-trigger .right { text-align: right; font-family: var(--num); font-size: 13px; white-space: nowrap; }
 .fd-trigger .right .st { font-family: var(--font); font-size: 11px; color: var(--ink-3); margin-top: 2px; }
 .fd-trigger.hit .right .st { color: var(--accent); font-weight: 600; }

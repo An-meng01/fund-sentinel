@@ -223,6 +223,7 @@ def render_dashboard(boot: dict) -> str:
 
 def write_dashboard_static(db: Database, cfg: Config) -> Path:
     """把当前快照写成单文件 reports/dashboard.html（离线可看）。"""
+    strategy_service.sync_trigger_events(db, cfg)
     data = build_dashboard_data(db, cfg, include_nav=True)
     cfg.reports_dir.mkdir(parents=True, exist_ok=True)
     path = cfg.reports_dir / "dashboard.html"

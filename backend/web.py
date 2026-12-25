@@ -120,6 +120,8 @@ def make_handler(root: Path | str | None = None):
                 try:
                     cfg = load_config(root=root)
                     with Database(cfg.db_path) as db:
+                        # 打开看板时幂等补记最近触发事件（即使定时任务当天没跑，也能补回真实触发日）
+                        strategy.sync_trigger_events(db, cfg)
                         data = build_dashboard_data(db, cfg, include_nav=False)
                     data["live"] = True
                     self._json({"ok": True, "data": data})

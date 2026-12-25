@@ -147,13 +147,13 @@ def main(argv: list[str] | None = None) -> int:
         cmd = args.cmd
         if cmd == "update":
             u = run_update(db, cfg)
-            print(f"净值：成功 {len(u['ok_funds'])} 只，失败 {len(u['fail_funds'])} 只，写入/更新 {u['nav_rows']} 条；估值快照：{u['eva_count']} 个指数" + (f"（失败：{u['eva_err']}）" if u["eva_err"] else ""))
+            print(f"净值：成功 {len(u['ok_funds'])} 只，失败 {len(u['fail_funds'])} 只，写入/更新 {u['nav_rows']} 条；估值快照：{u['eva_count']} 个指数" + (f"（失败：{u['eva_err']}）" if u["eva_err"] else "") + f"；策略触发记录新增 {u['trigger_events']['inserted']} 条")
             for code, err in u["fail_funds"]:
                 print(f"  ✗ {code}: {err}")
             return 0 if u["ok_funds"] or u["eva_count"] else 1
         if cmd == "check":
             r = run_check(db, cfg, date=args.date)
-            print(f"规则检查完成（信号日期 {r['date']}）：新信号 {len(r['new'])} 条（扫描触发 {len(r['created'])} 条）")
+            print(f"规则检查完成（信号日期 {r['date']}）：新信号 {len(r['new'])} 条（扫描触发 {len(r['created'])} 条）；策略触发记录新增 {r['trigger_events']['inserted']} 条")
             for s in r["new"]:
                 print(f"  · [{s['rule_id']}] {s['fund_code']} {s['action']}\n    {s['message']}")
             return 0

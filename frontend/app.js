@@ -972,6 +972,43 @@
     }).join('')}</div>`;
   }
 
+  function triggerEventIsToday(e, s) {
+    return e && (e.is_today != null ? !!e.is_today : (s && e.triggered_date === s.nav_date));
+  }
+
+  function triggerEventAmountLabel(e) {
+    const raw = Number(e && e.raw_amount_yuan || 0);
+    if (raw > 0) return `${e.side === 'sell' ? '计划卖出' : '计划买入'} ${fmtMoney(raw)} 元`;
+    if (e && e.ratio) return `计划卖出约 ${fmtPct(e.ratio)} 仓位`;
+    return '';
+  }
+
+  function strategyEventHintHtml(s) {
+    const events = (s && s.trigger_events) || [];
+    if (!events.length) return '';
+    const e = events[0];
+    const today = triggerEventIsToday(e, s);
+    const total = Number(s.trigger_event_count || events.length);
+    return `<div class="trigger-event-hint ${today ? 'current' : 'history'}"><b>触发记录：</b>最近 ${esc(e.triggered_date)}「${esc(e.label || '')}」· ${today ? '当日触发' : '历史触发（已过当时买点，不追）'}${total > 1 ? ` · 共 ${total} 条` : ''}</div>`;
+  }
+
+  function fundTriggerHistoryNote(t, s) {
+    const e = t && t.last_event;
+    if (!e || triggerEventIsToday(e, s)) return '';
+    const total = Number(t.event_count || 1);
+    return `<div class="fd-trigger-event">历史触发：<b>${esc(e.triggered_date)}</b>（已过当时买点，不追）${total > 1 ? ` · 共记录 ${total} 次` : ''}</div>`;
+  }
+
+  function fundTriggerEventsHtml(s) {
+    const events = (s && s.trigger_events) || [];
+    if (!events.length) return '<div class="fd-rel-empty">暂无触发记录（仅记录配置了自定义条件的触发）。</div>';
+    return events.slice(0, 5).map((e) => {
+      const today = triggerEventIsToday(e, s);
+      const amt = triggerEventAmountLabel(e);
+      return `<div class="fd-rel-item"><span class="tag ${e.side === 'sell' ? 'sell' : ''}">${today ? '当日' : '历史'}</span><b>${esc(e.triggered_date)}</b> · ${esc(e.label || '')} · 净值 ${Number(e.nav).toFixed(4)}${amt ? ` · ${amt}` : ''}${today ? '' : ' · 已过当时买点'}</div>`;
+    }).join('');
+  }
+
   function gridSellHintHtml(s) {
     const rows = (s.levels || []).filter((l) => l.sell_nav != null);
     if (!rows.length) return '';
@@ -1038,6 +1075,7 @@
         <div class="strat-reason">${esc(s.reason || '')}</div>
         ${strategyPositionAlertHtml(s)}
         ${strategyTriggerHtml(s)}
+        ${strategyEventHintHtml(s)}
         ${strategyLevelsHtml(s)}
         ${strategyWhatIfHtml(s)}
         ${strategyAnchorHtml(s)}
@@ -1156,6 +1194,7 @@
           <div class="what">${esc(t.label || (isSell ? '减仓触发' : '买入触发'))}</div>
           <div class="fd-trigger-plan">${cond}<span class="arrow">→</span>${act}</div>
           <div class="meta">${fundTriggerRowMeta(t)}</div>
+          ${fundTriggerHistoryNote(t, s)}
         </div>
         <div class="right">${bigAmt > 0 ? `${fmtMoney(bigAmt)} 元` : '观察'}<div class="st">${esc(t.status || '')}${amtSub ? ` · ${esc(amtSub)}` : ''}</div></div>
       </div>`;
@@ -1315,6 +1354,7 @@
     const signalItems = relatedSignals.length
       ? relatedSignals.map((x) => `<div class="fd-rel-item"><span class="tag ${x.action === 'sell' ? 'sell' : ''}">${esc(x.action_label || x.rule_name || '')}</span><b>${esc(x.rule_name || '')}</b>：${esc(x.message || '')}</div>`).join('')
       : `<div class="fd-rel-empty">${esc(d.dates.report || '报告日')} 暂无该基金的单独规则信号。</div>`;
+    const eventItems = s ? fundTriggerEventsHtml(s) : '<div class="fd-rel-empty">暂无触发记录。</div>';
     const txnItems = relatedTxns.length
       ? relatedTxns.map((t) => `<div class="fd-rel-item"><b>${esc(t.date)}</b> · ${esc(t.kind_label || t.kind)} · ${fmtMoney(t.amount)} 元${t.pending ? ' · 在途' : (t.auto_confirmed ? ' · 自动确认' : '')}</div>`).join('')
       : '<div class="fd-rel-empty">暂无该基金的交易流水。</div>';
@@ -1323,6 +1363,7 @@
       <h3><span class="dot"></span>计划、信号与记录</h3>
       <div class="fd-related-block"><h4>定投计划</h4>${planItems}</div>
       <div class="fd-related-block"><h4>当前信号</h4>${signalItems}</div>
+      <div class="fd-related-block"><h4>策略触发记录 <small class="muted">（最近 5 条）</small></h4>${eventItems}</div>
       <div class="fd-related-block"><h4>最近交易（最多 5 笔）</h4>${txnItems}</div>
     </div>`;
 
