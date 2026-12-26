@@ -42,6 +42,9 @@ _TRANCHE_WEIGHTS = (0.20, 0.30, 0.50)
 STRATEGY_EVENT_BACKFILL_DAYS = 90
 # drawdown_below / rebound_above 至少需要多少条净值才算区间高点/低点（不足时状态“数据不足”）
 _MIN_WINDOW_BARS = 20
+# 默认取数窗口；遇到 MA250 等长周期条件时按配置动态扩展，避免预热不足
+_DEFAULT_NAV_BARS = 260
+_TRIGGER_BAR_BUFFER = 5
 
 ROLE_META: dict[str, dict[str, Any]] = {
     "core_value": {
@@ -383,7 +386,33 @@ def _valuation_info(cfg: Config, h: Holding, evas: dict) -> dict | None:
     }
 
 
-def _unit_series(db: Database, code: str, limit: int = 260) -> list[float]:
+def _required_trigger_bars(triggers: list[dict]) -> int:
+    """按触发配置计算至少需要的净值条数（均线预热 + 确认天数 / 区间窗口）。"""
+    need = 2
+    for trig in triggers:
+        kind = str(trig.get("kind") or "")
+        if kind in _MA_TRIGGER_KINDS:
+            # 需要能看到连续天数从 0 走到 days，以及 >days 的“不追/已触发过”状态
+            need = max(need, int(trig.get("ma") or 0) + int(trig.get("days") or 3) + 1)
+        elif kind in _WINDOW_TRIGGER_KINDS:
+            need = max(need, int(trig.get("lookback") or 0) + 1)
+    return need
+
+
+def _trigger_eval_limit(triggers: list[dict]) -> int:
+    """实时评估取数窗口：至少 260 条，长均线/长确认日按需扩展。"""
+    return max(_DEFAULT_NAV_BARS, _required_trigger_bars(triggers) + _TRIGGER_BAR_BUFFER)
+
+
+def _event_backfill_limit(triggers: list[dict], lookback_days: int) -> int:
+    """历史回补取数窗口：完整预热 + 回补窗口（自然日按交易日保守多取）。"""
+    return max(
+        _DEFAULT_NAV_BARS,
+        _required_trigger_bars(triggers) + max(1, int(lookback_days)) + _TRIGGER_BAR_BUFFER,
+    )
+
+
+def _unit_series(db: Database, code: str, limit: int = _DEFAULT_NAV_BARS) -> list[float]:
     rows = db.nav_history(code, limit=limit)
     return [float(r["unit"]) for r in rows if r["unit"] is not None and float(r["unit"]) > 0]
 
@@ -419,7 +448,7 @@ def _trigger_key(trig: dict) -> str:
     return f"{side}:{kind}:nav={float(trig.get('nav') or 0.0):.4f}"
 
 
-def _nav_bars(db: Database, code: str, limit: int = 260) -> tuple[list[str], list[float]]:
+def _nav_bars(db: Database, code: str, limit: int = _DEFAULT_NAV_BARS) -> tuple[list[str], list[float]]:
     dates: list[str] = []
     units: list[float] = []
     for r in db.nav_history(code, limit=limit):
@@ -503,6 +532,8 @@ def sync_trigger_events(db: Database, cfg: Config, lookback_days: int | None = N
 
     看板/任务每次刷新都会调用；即使某一天没有打开看板、定时任务没跑，
     之后补到净值也会把最近 lookback_days 天内真实发生过的触发日补记下来。
+    取数窗口按触发条件动态扩展（均线预热 + 确认天数 / 区间回看 + 回补窗口），
+    避免只取固定 260 条导致 MA250 等长周期条件预热不足、误记历史事件。
     事件只保存触发事实，不把历史触发重新包装成“今天可追”的买入建议。
     """
     lookback = int(lookback_days if lookback_days is not None else STRATEGY_EVENT_BACKFILL_DAYS)
@@ -513,7 +544,7 @@ def sync_trigger_events(db: Database, cfg: Config, lookback_days: int | None = N
         raw = spec.get("triggers") or []
         if not raw:
             continue
-        dates, units = _nav_bars(db, h.code)
+        dates, units = _nav_bars(db, h.code, limit=_event_backfill_limit(raw, lookback))
         if len(units) < 2:
             continue
         try:
@@ -727,7 +758,7 @@ def _evaluate_triggers(spec: dict, db: Database, code: str, nav: float | None, m
     raw = spec.get("triggers")
     if not raw or nav is None:
         return []
-    units = _unit_series(db, code)
+    units = _unit_series(db, code, limit=_trigger_eval_limit(raw))
     return [_evaluate_trigger(t, i, units, nav, market_value, remaining_budget) for i, t in enumerate(raw)]
 
 

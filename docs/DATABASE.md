@@ -299,7 +299,7 @@ CREATE INDEX IF NOT EXISTS idx_trigger_event_code_date ON strategy_trigger_event
 | `created_at` | TEXT | 事件写入数据库的本地时间；与 `triggered_date` 可能相差数天，表示补记/回补 |
 
 - **唯一约束** `(code, trigger_key, triggered_date)` + `INSERT OR IGNORE`：同一基金同一条件同一次站稳周期只记一条；跌破均线后重新连续站稳 N 日，会产生新的 `triggered_date` 记录。
-- **历史回补**：`strategy.sync_trigger_events(db, cfg)` 扫描本地净值（最近 260 条），识别最近 `STRATEGY_EVENT_BACKFILL_DAYS = 90` 个自然日内的触发日并幂等写入；打开看板（`GET /api/overview`）、`write_dashboard_static`、`run_update`、`run_check`、`run_report` 都会调用。首次升级 / 长时间未跑任务后，也能补记“当时确实触发过”的日期。
+- **历史回补**：`strategy.sync_trigger_events(db, cfg)` 按该基金触发配置动态取足净值窗口（均线预热 `ma + days` / 区间回看 `lookback`，再加最近 `STRATEGY_EVENT_BACKFILL_DAYS = 90` 个自然日的保守缓冲；至少 260 条），识别最近 90 个自然日内所有历史触发日并幂等写入；打开看板（`GET /api/overview`）、`write_dashboard_static`、`run_update`、`run_check`、`run_report` 都会调用。首次升级 / 长时间未跑任务后，也能补记“当时确实触发过”的日期；v0.14.2 修复固定 260 条窗口导致 `ma=250` 预热不足、把窗口边界误记为触发日的问题。
 - **不重写动作语义**：只有触发日等于最新净值日（`is_today`）才视为当日触发，继续由 `build_strategies` 给出 `action_kind=buy/sell`；更早的触发只展示为“历史触发（已过当时买点，不追）”，不会伪装成今天可追的买入建议。`build_strategies` 本身仍为只读，仅读取事件并附加到 `triggers[].events/last_event` 与 `strategies[].trigger_events`。
 
 ## 4. 读写路径与事务

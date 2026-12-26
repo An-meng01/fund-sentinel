@@ -321,7 +321,7 @@ fund_platform/
 │   ├── daily.bat              # Windows 每日执行脚本
 │   ├── start_dashboard.bat    # 双击启动 Web 看板
 │   └── register_task.ps1      # 注册任务计划
-├── tests/                     # 83 个离线单元测试（test_core 52 + test_v012 22 + test_v013 2 + test_trigger_events 7）
+├── tests/                     # 108 个离线单元测试（test_core + test_v012 + test_v013 + test_trigger_events + test_v014）
 ├── data/, reports/, logs/     # 运行时生成（均不入库）
 └── README.md
 ```
@@ -331,7 +331,7 @@ fund_platform/
 ## 8. 开发与测试
 
 ```powershell
-python -m unittest discover -s tests -v   # 83 个离线测试，不访问网络（含账本、自动确认、费率、定投事务、逐只策略、触发事件回补与审计回归）
+python -m unittest discover -s tests -v   # 108 个离线测试，不访问网络（含账本、自动确认、费率、定投事务、逐只策略、触发事件回补与审计回归）
 python -m backend daily                   # 端到端跑一遍
 ```
 

@@ -1,8 +1,8 @@
 # 技术架构（ARCHITECTURE）
 
-> 当前版本：v0.13.1（基金详情页：`#/fund/<code>`、单只基金投资规划、仓位提醒 `position_alert`、触发价一览、净值与 MA20/MA60 均线及买卖触发线）
-> 说明：在 v0.12 组合分析/数据状态/备份/策略 what-if 与前端源拆分基础上，纯前端新增基金详情页并复用 `/api/overview` 与 `/api/nav`；2026-12-25 新增 `strategy_trigger_event` 表与 `strategy.sync_trigger_events`，在任务和打开看板时幂等回补最近 90 天自定义策略触发事件（不改净值/交易/信号/动作语义）。
-> 更新日期：2026-12-24
+> 当前版本：v0.14.2（v0.14.0 触发词表/研究字段/lint/dossier；v0.14.1 dossier 有效持仓与 lint L12；v0.14.2 策略触发事件回补与实时评估按配置动态取足均线预热窗口）
+> 说明：在 v0.12 组合分析/数据状态/备份/策略 what-if 与前端源拆分基础上，纯前端新增基金详情页并复用 `/api/overview` 与 `/api/nav`；2026-12-25 新增 `strategy_trigger_event` 表与 `strategy.sync_trigger_events`，在任务和打开看板时幂等回补最近 90 天自定义策略触发事件（不改净值/交易/信号/动作语义）；2026-12-26 v0.14.2 修复固定 260 条窗口对 `ma=250` 回补与长确认日评估预热不足的问题。
+> 更新日期：2026-12-26
 > 相关文档：`DATABASE.md`、`API.md`、`DECISIONS.md`、`ARCHITECTURE_REVIEW.md`
 
 ## 1. 架构总览
@@ -92,7 +92,7 @@ fund_platform/
 ├── tests/
 │   ├── test_core.py              # 离线单元测试（核心逻辑）
 │   ├── test_trigger_events.py    # 触发事件回补/去重（v0.13.2 补充）
-│   ├── test_v014.py              # v0.14.0 新增测试（触发词表扩展/迁移/lint/dossier 23 例，含 v0.14.1 L12 与有效持仓口径回归）
+│   ├── test_v014.py              # v0.14.0 新增测试（触发词表扩展/迁移/lint/dossier，含 v0.14.1 L12/有效持仓与 v0.14.2 MA250 回补/动态窗口回归）
 │   └── test_v012.py              # v0.12 新增测试（分析/状态/备份/策略 what-if/网格上限 18 个用例）
 ├── scripts/
 │   ├── daily.bat                 # 每日任务入口（python -m backend daily）
@@ -235,7 +235,7 @@ fund_platform/
 - **`db.py`**：`SCHEMA` 十张表（`nav / index_eva / signal / rule_state / run_log / txn / dca_plan / dca_exec / strategy_trigger_event / schema_migrations`）；新增 `insert_trigger_events / trigger_events`；`Database` 支持上下文管理器、`transaction()` 事务上下文、WAL/busy_timeout 与 `_migrate()` 幂等补列（v0.10 `fee_rate`；v0.10.1 `txn.source/source_ref` + 唯一幂等索引与 `schema_migrations` 版本 1–3）；`nav`/`index_eva` UPSERT；`signal` 唯一约束去重，`status='new'` 为当前有效，`superseded/archived` 不再展示；`rule_state` 存 `last_fired` 与 `state_json`；`txn` 提供 `insert_txn(..., fee_rate=0, source='manual', source_ref=None) / txn_by_source_ref / txns / void_txn / remove_txn`；`dca_plan / dca_exec` 提供计划 CRUD、执行记录与幂等查询；只读查询含 `nav_on_or_before / nav_on_or_after / nav_dates_between / has_any_nav`。
 - **`ledger.py`**：交易账本领域模块；`KINDS / KIND_LABELS / LedgerError / HoldingState`、`replay(holdings, txns)`、`_resolve_pending_buys`、`_resolved_replay`、`effective_holdings(db, cfg, today=None)`、`add_transaction(..., today=None) / list_transactions(limit, today) / void_transaction`。所有会计口径（移动加权成本、在途、自动确认、外扣法费率、已实现盈亏）集中在这里，其他模块不重复计算。
 - **`dca.py`**：定投计划领域模块；`FREQUENCIES / FREQUENCY_LABELS / DcaError / create_plan / update_plan / disable_plan / list_plans / plan_detail / apply_due_plans / active_daily_amounts`。到期写入一律调用 `ledger.add_transaction`（`shares=0` 的在途 `buy`），`dca_exec` 唯一约束保证幂等；交易日优先取库内净值日期，空库退化为周一至周五。
-- **`strategy.py`**：逐只策略领域模块（纯读取组装建议）；`ROLE_META / GRID_STATE_RULE / StrategyError / annualized_vol / fund_spec / holding_role / ref_date / new_grid_state / grid_step / zone_for / sell_trigger_nav / family_key / reset_grid_anchor / build_strategies`；v0.11 新增 `_unit_series / _ma_at / _evaluate_trigger / _evaluate_triggers`，输出逐只 `strategy_budget_yuan / budget_used_yuan / budget_remaining_yuan / budget_basis / profile / thesis / indicators / buy_rule / sell_rule / exit_rule / triggers`。v0.12 输出逐只 `what_if`。v0.13.2 将 `max_weight` 降级为独立 `position_alert`，取消超限自动减仓与买入截断；只有显式 `budget_yuan` 才走成本预算（`budget_basis="cost"`），未配置时为 `budget_basis="none"`。网格锚点 `P0` 取 `anchor_date` 当日或之前最近净值，三档买入预算 20/30/50%，每档独立卖出；锚点复核需满 `review_days` 且上涨且估值不贵。`dca_limited` 强制不生成网格。2026-12-25 新增 `_trigger_key / _nav_bars / _trigger_events_in_series / sync_trigger_events / _event_out`：以与 `_evaluate_trigger` 相同语义扫描最近 260 条净值，回补最近 90 个自然日内触发日；`build_strategies` 仍纯读取，给 `triggers[]` 附加 `events / event_count / last_event / last_triggered_date / last_triggered_today`，给策略附加 `trigger_events / trigger_event_count`（更早触发只展示为历史，不改变 `action_kind`）。
+- **`strategy.py`**：逐只策略领域模块（纯读取组装建议）；`ROLE_META / GRID_STATE_RULE / StrategyError / annualized_vol / fund_spec / holding_role / ref_date / new_grid_state / grid_step / zone_for / sell_trigger_nav / family_key / reset_grid_anchor / build_strategies`；v0.11 新增 `_unit_series / _ma_at / _evaluate_trigger / _evaluate_triggers`，输出逐只 `strategy_budget_yuan / budget_used_yuan / budget_remaining_yuan / budget_basis / profile / thesis / indicators / buy_rule / sell_rule / exit_rule / triggers`。v0.12 输出逐只 `what_if`。v0.13.2 将 `max_weight` 降级为独立 `position_alert`，取消超限自动减仓与买入截断；只有显式 `budget_yuan` 才走成本预算（`budget_basis="cost"`），未配置时为 `budget_basis="none"`。网格锚点 `P0` 取 `anchor_date` 当日或之前最近净值，三档买入预算 20/30/50%，每档独立卖出；锚点复核需满 `review_days` 且上涨且估值不贵。`dca_limited` 强制不生成网格。2026-12-25 新增 `_trigger_key / _nav_bars / _trigger_events_in_series / sync_trigger_events / _event_out`：以与 `_evaluate_trigger` 相同语义扫描净值并回补最近 90 个自然日内触发日；v0.14.2 通过 `_required_trigger_bars / _trigger_eval_limit / _event_backfill_limit` 按配置动态取足预热窗口（均线 `ma + days + 1`、区间 `lookback + 1`，回补再加 90 自然日保守缓冲），避免固定 260 条导致 MA250 预热不足误记事件或长确认日失效；`build_strategies` 仍纯读取，给 `triggers[]` 附加 `events / event_count / last_event / last_triggered_date / last_triggered_today`，给策略附加 `trigger_events / trigger_event_count`（更早触发只展示为历史，不改变 `action_kind`）。
 - **`analytics.py`**：组合分析领域模块（纯只读）；`PERIODS / xirr / build_concentration / build_account_summary / build_health / build_analytics`；只用本地净值与账本，不联网、不引入 pandas/numpy；输出 `as_of / method / periods / account / concentration / health / data_status / risk_asset_weight`。
 - **`status.py`**：数据状态领域模块（纯只读）；`build_data_status(db, cfg, snap, today=None)`；检查净值/估值新鲜度、最近任务、报告/待确认/备份，输出 `overall / items / issues / latest_run / latest_backup / ...`；不写文件。
 - **`backup.py`**：备份恢复领域模块；`BackupError / create_backup / inspect_backup / restore_backup / read_backup_bytes`；zip 校验清单与 `manifest.json` 格式常量；恢复前自动 `pre-restore` 备份并原子替换数据库/配置。

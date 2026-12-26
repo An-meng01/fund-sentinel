@@ -273,6 +273,40 @@ class TestTriggerVocabulary(unittest.TestCase):
         res = sync_trigger_events(self.db, self.cfg)  # 回归：上一只基金的 lookback 不能覆盖回看天数
         self.assertEqual(res["checked"], 4)  # EV 3 条 + EV2 1 条
 
+    def test_sync_ma250_backfill_uses_full_warmup_window(self):
+        # 前 300 天在 MA250 上方，随后连续跌破；真正触发日是第 305 根（索引 304）。
+        # 若仍固定只取 260 条，MA250 无预热，会被误记为窗口内第 5 天（索引 373）。
+        units = [1.0] * 300 + [0.80] * 80
+        ds = _dates(len(units), start=date(2025, 1, 1))
+        self.db.upsert_nav([("EV", d, u, u, 0.0) for d, u in zip(ds, units)])
+        self.cfg.strategy["funds"]["EV"]["triggers"] = [
+            {"side": "sell", "kind": "ma_below", "ma": 250, "days": 5, "ratio": 1.0, "label": "跌破MA250"}
+        ]
+        res = sync_trigger_events(self.db, self.cfg)
+        self.assertEqual(res["inserted"], 1)
+        rows = self.db.trigger_events(codes=["EV"])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["triggered_date"], ds[304])
+        self.assertEqual(rows[0]["nav"], 0.8)
+        self.assertAlmostEqual(float(rows[0]["threshold_nav"]), 0.996, places=4)
+        self.assertEqual(sync_trigger_events(self.db, self.cfg)["inserted"], 0)
+
+    def test_ma250_long_confirmation_uses_dynamic_eval_window(self):
+        # 先跌破再站上 MA250 并连续 60 日：260 条窗口最多只能数到 11 日，必须动态扩展窗口。
+        units = [1.0] * 250 + [0.8] * 20 + [1.1] * 60
+        ds = _dates(len(units), start=date(2025, 1, 1))
+        self.db.upsert_nav([("EV", d, u, u, 0.0) for d, u in zip(ds, units)])
+        self.cfg.strategy["funds"]["EV"]["triggers"] = [
+            {"side": "buy", "kind": "ma_above", "ma": 250, "days": 60, "amount_yuan": 50, "label": "站上MA250满60日"}
+        ]
+        snap = portfolio_snapshot(self.db, self.cfg)
+        strat = build_strategies(self.db, self.cfg, snap, today=snap["date"])[0]
+        trig = strat["triggers"][0]
+        self.assertTrue(trig["triggered"])
+        self.assertEqual(trig["status"], "已触发")
+        self.assertEqual(strat["action_kind"], "buy")
+        self.assertEqual(strat["amount_yuan"], 50.0)
+
     def test_build_strategies_exposes_new_fields_and_research(self):
         units = _rising_then_falling()
         self._upsert(units)

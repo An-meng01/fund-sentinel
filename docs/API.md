@@ -1,8 +1,8 @@
 # 接口文档（API）
 
-> 更新日期：2026-12-25
+> 更新日期：2026-12-26
 > 实现位置：`backend/web.py`（HTTP 传输）、`backend/dashboard.py`（视图数据与静态快照）、`backend/tasks.py`（任务编排）、`backend/cli.py`（命令行）
-> 适用版本：v0.14.1（2026-12-25：补丁版，HTTP 接口与字段不变；`python -m backend lint` 传入 DB，新增 L12 预算口径检查——`budget_yuan` 是总成本预算，`≤ 当前有效持仓成本` 报 error（买入全被拦截）、剩余预算 < 买入触发合计报 warn；`python -m backend dossier` 的份额/成本统一取叠加流水后的有效持仓，并在第 5 节写明预算口径与执行口径/人工闸门限制。v0.14.0 基础：`strategies[]` 新增研究字段 `rule_family / evidence / invalidation / review_triggers / as_of`；`triggers[]` 新增 `lookback / pct / extreme_nav / metric_pct`，`days` 对非均线条件为 `null`；`kind` 词表扩展为 `nav_above / nav_below / ma_above / ma_below / drawdown_below / rebound_above`；触发事件字段新增 `lookback / pct`；新增 CLI 命令 `python -m backend dossier <code> [--all] [--out DIR] [--stdout]` 与 `python -m backend lint [--json]`，不新增 HTTP 路由；v0.13.2/触发事件回补字段沿用）
+> 适用版本：v0.14.2（2026-12-26：补丁版，HTTP 接口与字段不变；修复策略触发事件回补窗口固定 260 条导致 MA250 等长周期条件预热不足、产生伪历史事件的问题——现在按触发配置动态取足预热与 90 天回补窗口，并同步修正长确认天数（如 `ma_above ma=250 days=60`）的实时评估取数。v0.14.1 补丁：`python -m backend lint` 传入 DB，新增 L12 预算口径检查——`budget_yuan` 是总成本预算，`≤ 当前有效持仓成本` 报 error（买入全被拦截）、剩余预算 < 买入触发合计报 warn；`python -m backend dossier` 的份额/成本统一取叠加流水后的有效持仓，并在第 5 节写明预算口径与执行口径/人工闸门限制。v0.14.0 基础：`strategies[]` 新增研究字段 `rule_family / evidence / invalidation / review_triggers / as_of`；`triggers[]` 新增 `lookback / pct / extreme_nav / metric_pct`，`days` 对非均线条件为 `null`；`kind` 词表扩展为 `nav_above / nav_below / ma_above / ma_below / drawdown_below / rebound_above`；触发事件字段新增 `lookback / pct`；新增 CLI 命令 `python -m backend dossier <code> [--all] [--out DIR] [--stdout]` 与 `python -m backend lint [--json]`，不新增 HTTP 路由；v0.13.2/触发事件回补字段沿用）
 > 前端源码：`frontend/index.html`（骨架）+ `frontend/styles.css` + `frontend/app.js`，`/` 返回三者内联后的单页 HTML。
 
 ## 1. HTTP 服务

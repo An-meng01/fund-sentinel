@@ -180,6 +180,12 @@
 - [x] `lint.py` 新增 L12（CLI 传 DB）：`budget_yuan ≤ 当前有效持仓成本` → error（全部买入被预算拦截）；剩余预算 < 买入触发合计 → warn（部分被截断）；保留不传 DB 时退回原始成本的调用方式
 - [x] 测试 104 → 106 例通过（新增 L12 有效成本回归 + dossier 有效持仓/口径文案回归）；真实配置 lint 仍 error 0 / warn 101；33 份证据包已重生成
 
+### v0.14.2 触发事件回补/实时评估按配置动态取足窗口（2026-12-26 已完成）
+
+- [x] `strategy.py`：新增 `_required_trigger_bars / _trigger_eval_limit / _event_backfill_limit`；实时评估与 `sync_trigger_events` 按最大 `ma + days / lookback` 动态取数，修复 `ma=250` 回补预热不足误记历史事件、`days>11` 长确认日永远停留在“确认中”的问题
+- [x] 真实库只读验证：018957 中航机遇领航混合C 新试点 `ma_below ma=250 days=5` 取 351 条，90 天内只识别 2026-10-14（净值 3.7233 / MA250 4.0844），不再误报 12 月伪事件；真实配置/数据库未写入
+- [x] 测试 106 → 108 例通过（新增 MA250 回补窗口、MA250 长确认日动态评估 2 个回归测试）；同步修复 DCA 测试依赖真实日期的脆弱断言
+
 ### v0.15 回测闸门、PE 历史分位与前向跟踪
 
 - [ ] 历史信号回测：按交易日向前重放 `run_rules` 与自定义 `triggers`，对 `valuation_dca` / `grid` / `take_profit` / `active_review` / 逐只 trigger 输出信号次数与后续收益，和普通定投基线比较；作为改策略的“回测闸门”

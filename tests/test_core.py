@@ -9,6 +9,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -760,7 +761,8 @@ class TestDca(unittest.TestCase):
         self.assertTrue(all(t["kind"] == "buy" and t["shares"] == 0 for t in txns))
         self.assertTrue(all("定投计划#1" in t["note"] for t in txns))
 
-        snap = portfolio_snapshot(self.db, self.cfg)
+        with patch("backend.ledger._today_str", return_value="2026-12-25"):
+            snap = portfolio_snapshot(self.db, self.cfg)
         p = [x for x in snap["positions"] if x.holding.code == "L1"][0]
         self.assertEqual(p.holding.in_transit, 300.0)
         self.assertEqual(p.holding.cost, 400.0)

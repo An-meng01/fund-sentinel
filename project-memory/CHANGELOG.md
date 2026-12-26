@@ -1,7 +1,27 @@
 # 开发变更记录（CHANGELOG）
 
 > 格式参考 Keep a Changelog；按版本倒序记录。提交哈希以 `git log` 为准。
-> 更新日期：2026-12-25
+> 更新日期：2026-12-26
+
+## [0.14.2] — 2026-12-26 — 触发事件回补与实时评估动态取足预热窗口
+
+### Fixed
+
+- **`strategy.py` 触发取数窗口**：新增 `_required_trigger_bars(triggers)`、`_trigger_eval_limit`、`_event_backfill_limit`；实时评估与 `sync_trigger_events` 按基金全部触发条件计算所需条数（均线 `ma + days + 1`、区间 `lookback + 1`，至少 260 条），历史回补再加 `lookback_days`（按交易日保守多取）与 5 条缓冲。
+- **修复的真实缺陷**：原固定只取 260 条净值，`ma_below ma=250 days=5` 回补时 MA250 只有最后约 11 个交易日可计算，会把窗口边界误记为触发日（按 12-24 数据误报 2026-12-16，按 12-25 数据误报 2026-12-17，且随新交易日继续漂移）；全量历史真正触发日是 2026-10-14（净值 3.7233、MA250=4.0844）。修复后 018957 中航机遇领航混合C 该条件取 351 条，90 天内只识别 2026-10-14。同时修复 `ma=250, days>11` 合法配置实时评估永远停在“确认中”（如 `days=60`）的问题。
+- **测试稳定性**：`tests/test_core.py` 的 DCA 用例调用 `portfolio_snapshot` 时冻结账本日期为 2026-12-25，避免随真实日期推进把 12-25 流水自动确认导致断言漂移（既有测试缺陷，非产品逻辑变更）。
+
+### Added
+
+- **回归测试**：`tests/test_v014.py` 新增 2 例（`ma=250, days=5` 回补使用完整预热窗口且不产生 12 月伪事件；`ma=250, days=60` 实时评估动态扩展窗口并触发），离线测试 106 → 108 例通过。
+
+### Changed
+
+- `backend/__init__.py` 版本 `0.14.1 → 0.14.2`；同步 `docs/{API,ARCHITECTURE,DATABASE,DECISIONS(D026),PRODUCT,ROADMAP}`、`README.md` 与四件套。真实 `config/strategy.yaml` 与真实数据库未写入（只读验证）。
+
+### Verified
+
+- `python -m compileall -q backend tests` 通过；`python -m unittest discover -s tests -q`：108 例通过；真实库只读回放 018957 中航机遇领航混合C 新试点 3 条卖出触发：当前动作 `hold / 按计划等待触发 / 0 元`，回补窗口 351 条，90 天内只产生 2026-10-14 一条历史事件。
 
 ## [0.14.1] — 2026-12-25 — 试点评审修补：dossier 有效持仓与口径说明 + lint L12 预算校验
 

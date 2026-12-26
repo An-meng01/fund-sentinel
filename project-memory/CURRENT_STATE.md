@@ -1,7 +1,7 @@
 # 当前项目状态（CURRENT_STATE）
 
-> 最后更新：2026-12-25
-> 对应最新版本：v0.14.1（试点评审修补：dossier 份额/成本统一取有效持仓 + 预算/执行口径说明；lint 新增 L12 按有效成本校验 `budget_yuan`；106 个离线测试）。基础为 v0.14.0（触发词表扩展、策略研究字段、lint L01–L11、dossier 证据包；104 测试）；此前 v0.13.2 + 前端体验优化 + 策略触发事件回补（83 测试）。
+> 最后更新：2026-12-26
+> 对应最新版本：v0.14.2（触发事件回补与实时评估按配置动态取足 MA250 等长周期预热窗口；108 个离线测试）。基础为 v0.14.1（dossier 有效持仓 + 预算/执行口径、lint L12；106 测试）与 v0.14.0（触发词表扩展、策略研究字段、lint L01–L11、dossier 证据包；104 测试）；此前 v0.13.2 + 前端体验优化 + 策略触发事件回补（83 测试）。
 > 维护要求：每次任务完成后更新本节状态、验证结果与最新提交。
 
 ## 1. 项目基本信息
@@ -14,7 +14,7 @@
 | Git 用户 | `An-meng01` / 邮箱见 git config |
 | Python | Python 3.13.16（要求 ≥ 3.10） |
 | 唯一第三方依赖 | `PyYAML>=6.0` |
-| 版本号 | `backend/__init__.py: __version__ = "0.14.1"`；`pyproject.toml` 动态读取该值（单一来源） |
+| 版本号 | `backend/__init__.py: __version__ = "0.14.2"`；`pyproject.toml` 动态读取该值（单一来源） |
 | 入口命令 | `python -m backend <command>`（`pip install -e .` 后另有 `fundmon` 控制台脚本） |
 | 前端入口 | `frontend/index.html` + `styles.css` + `app.js`（`backend/dashboard.py` 渲染时内联为单文件；`backend/web.py` 提供 HTTP 服务） |
 | 后端目录 | `backend/`（原 `fundmon/` 已整体迁移，旧目录已不存在） |
@@ -29,7 +29,7 @@
 | 指标 | 值 |
 |---|---|
 | 持仓基金 | 33 只（多平台：支付宝 + 天天基金，明细见本地 `config/funds.yaml`） |
-| 最新净值日期 | 2026-12-24（QDII 通常早一天） |
+| 最新净值日期 | 2026-12-25（本机 2026-12-26 查看：26/33 只已更新，其余为 2026-12-24；QDII 通常早一天） |
 | 已入库净值 | 33 / 33 只，43,431 条 |
 | 指数估值快照 | 63 个指数，最新日期 2026-12-24 |
 | 累计信号 | 13 条（最新信号日 2026-12-23；真实库尚未用新规则重跑，现有记录来自旧 5 规则，用户下次 `update + check` / `daily` 后按新日期生成新信号） |
@@ -41,18 +41,18 @@
 
 大类占比（本机 2026-12-25 快照）：`category_targets` 已按用户 2026-12-25 确认更新为 债券 49.21%（含独立债基安全垫，金额仅本地）、宽基与价值 18.29%、海外 QDII 18.96%、行业主题 6.77%、黄金 6.77%；同时将 023918 自由现金流、022720 港股通央企红利从行业主题归入“宽基与价值”，两类汇总口径与目标一致。当前债券接近目标带、海外接近均衡，行业主题仍超配，宽基与价值、黄金仍低配；具体金额与占比见本地日报/看板。
 
-当前真实策略快照（2026-12-24 净值，v0.14.1）：33 只基金均有逐只策略建议；`max_weight` 对所有角色只产生独立 `position_alert`，不覆盖主结论、不自动减仓、不阻断/截断买入；未配置 `budget_yuan` 的基金 `budget_basis="none"`；**`budget_yuan` 是总持仓成本预算（已占用 = 叠加流水后的有效持仓成本，不是新增资金），lint L12 会拦截 `budget_yuan ≤ 有效成本`（买入全被拦截，error）与剩余预算不足买入合计（warn）**；`dossier` 证据包第 1 节统一使用有效持仓份额/成本，第 5 节写明预算口径与“label/buy_rule/review_triggers 不参与执行、人工闸门不能写进 trigger”的执行口径。018957 中航机遇领航混合C 主结论为“按计划等待触发”；3 只限购 QDII 为 `dca_limited` 且无网格；主动基金不网格。动作分布/金额/预算以实时看板为准，不写入仓库文档。真实配置 `python -m backend lint` 为 error 0 / warn 101（L11 同质化 16/19 用 `nav_above`）；`dossier --all` 已重新生成 33 份证据包（`reports/` 忽略）；真实库本轮未改净值/交易/信号。
+当前真实策略快照（2026-12-25 净值，v0.14.2）：33 只基金均有逐只策略建议；`max_weight` 对所有角色只产生独立 `position_alert`，不覆盖主结论、不自动减仓、不阻断/截断买入；未配置 `budget_yuan` 的基金 `budget_basis="none"`；**`budget_yuan` 是总持仓成本预算（已占用 = 叠加流水后的有效持仓成本，不是新增资金），lint L12 会拦截 `budget_yuan ≤ 有效成本`（买入全被拦截，error）与剩余预算不足买入合计（warn）**；`dossier` 证据包第 1 节统一使用有效持仓份额/成本，第 5 节写明预算口径与“label/buy_rule/review_triggers 不参与执行、人工闸门不能写进 trigger”的执行口径。018957 中航机遇领航混合C 主结论为“按计划等待触发”；3 只限购 QDII 为 `dca_limited` 且无网格；主动基金不网格。动作分布/金额/预算以实时看板为准，不写入仓库文档。真实配置 `python -m backend lint` 为 error 0 / warn 101（L11 同质化 16/19 用 `nav_above`）；`dossier --all` 已重新生成 33 份证据包（`reports/` 忽略）；真实库本轮未改净值/交易/信号。
 
 ## 3. 架构与文档现状（v0.13.2 + 前端体验优化 + 策略触发事件回补）
 
 - `AGENTS.md`：用户提供的完整项目开发规范 + 本项目文档/目录地图。
-- `docs/`：`PRODUCT.md`、`ARCHITECTURE.md`、`DATABASE.md`、`API.md`、`DECISIONS.md`（D001–D025：D018 逐只策略 2.0、D019 ZFundPilot 借鉴与 v0.12 取舍、D020 基金详情页、D021 单只基金投资规划、D022 仓位上限降级、D023 策略触发事件落库/回补与飞书推送规划、D024 v0.14.0 策略研究基础设施、D025 v0.14.1 预算口径 lint L12 与 dossier 有效持仓/口径）、`ROADMAP.md`（v0.14.0/v0.14.1 已完成，下一步 v0.15 回测闸门/PE 历史分位/前向跟踪）、`ARCHITECTURE_REVIEW.md`（含 v0.10 复查）。
+- `docs/`：`PRODUCT.md`、`ARCHITECTURE.md`、`DATABASE.md`、`API.md`、`DECISIONS.md`（D001–D026：D018 逐只策略 2.0、D019 ZFundPilot 借鉴与 v0.12 取舍、D020 基金详情页、D021 单只基金投资规划、D022 仓位上限降级、D023 策略触发事件落库/回补与飞书推送规划、D024 v0.14.0 策略研究基础设施、D025 v0.14.1 预算口径 lint L12 与 dossier 有效持仓/口径、D026 v0.14.2 触发事件回补/实时评估动态取足预热窗口）、`ROADMAP.md`（v0.14.0–v0.14.2 已完成，下一步 v0.15 回测闸门/PE 历史分位/前向跟踪）、`ARCHITECTURE_REVIEW.md`（含 v0.10 复查）。
 - `project-memory/`：本文件、`TASKS.md`、`CHANGELOG.md`、`HANDOFF.md`。
 - 代码结构（v0.9 新增策略与定投两个领域模块，v0.11 扩展策略引擎）：
   - `backend/ledger.py`：交易账本唯一实现（流水重放、有效持仓、移动加权成本、在途、已实现盈亏、校验、软删除撤销）；v0.10 新增 `_resolve_pending_buys / _resolved_replay`：昨日及更早未确认买入按申请日或下一交易日首个有效净值动态确认份额，手动确认优先且不重复计，支持外扣法 `fee_rate`。
   - `backend/db.py`：`_migrate()` 幂等为 `txn` 补 `fee_rate` 列；新增 `nav_on_or_after(code, date, end)`；SCHEMA 新增 `strategy_trigger_event`（10 表）与 `insert_trigger_events / trigger_events`，迁移版本 1–3。
   - `backend/dca.py`：定投计划领域模块（CRUD、交易日判定、到期写入在途买入流水、幂等执行 `dca_exec`、活跃日投汇总）。
-  - `backend/strategy.py`：逐只策略领域模块（7 种角色、慢网格锚点/步长/三档、风险预算、主动复核、锚点保护与历史）；v0.11 新增 `_unit_series / _ma_at / _evaluate_trigger / _evaluate_triggers`，输出逐只 `strategy_budget_yuan / budget_used_yuan / budget_remaining_yuan / budget_basis / profile / thesis / indicators / buy_rule / sell_rule / exit_rule / triggers`；v0.13.1 起主动基金超 `max_weight` 只输出 `position_alert` 并新增 `plan_text`；v0.13.2 所有角色统一取消自动超限减仓与买入截断，`max_weight` 只输出独立 `position_alert`，未配置 `budget_yuan` 时 `budget_basis="none"`；2026-12-25 新增 `_trigger_key / _nav_bars / _trigger_events_in_series / sync_trigger_events / _event_out`（最近 90 个自然日回补），`build_strategies` 仍纯读取，附加 `trigger_events / trigger_event_count` 与每条触发的 `events / last_event / last_triggered_date / last_triggered_today`。
+  - `backend/strategy.py`：逐只策略领域模块（7 种角色、慢网格锚点/步长/三档、风险预算、主动复核、锚点保护与历史）；v0.11 新增 `_unit_series / _ma_at / _evaluate_trigger / _evaluate_triggers`，输出逐只 `strategy_budget_yuan / budget_used_yuan / budget_remaining_yuan / budget_basis / profile / thesis / indicators / buy_rule / sell_rule / exit_rule / triggers`；v0.13.1 起主动基金超 `max_weight` 只输出 `position_alert` 并新增 `plan_text`；v0.13.2 所有角色统一取消自动超限减仓与买入截断，`max_weight` 只输出独立 `position_alert`，未配置 `budget_yuan` 时 `budget_basis="none"`；2026-12-25 新增 `_trigger_key / _nav_bars / _trigger_events_in_series / sync_trigger_events / _event_out`（最近 90 个自然日回补），v0.14.2 新增 `_required_trigger_bars / _trigger_eval_limit / _event_backfill_limit` 按配置动态取足 MA250 等长周期预热窗口；`build_strategies` 仍纯读取，附加 `trigger_events / trigger_event_count` 与每条触发的 `events / last_event / last_triggered_date / last_triggered_today`。
   - `backend/config.py`：v0.11 扩展 `_ALLOWED_STRATEGY_FIELDS`（新增 `strategy/profile/thesis/indicators/buy_rule/sell_rule/exit_rule/budget_yuan/triggers`）与 `_ALLOWED_TRIGGER_FIELDS / _ALLOWED_MA` 校验；买入 trigger 必填 `amount_yuan`，卖出 `amount_yuan` 与 `ratio` 二选一；新增 `fund_type_info(name, category)` 统一基金类型（债基/指数基金/主动基金/黄金商品，指数增强单独标注子类型，不按 `tracked_index` 代理误判）。
   - `backend/rules.py`：六类规则（`valuation_dca` 用 PE/PB 综合分仅 `core_value`、`grid` 状态机、`active_review`、`take_profit`、`rebalance` 5/25 带宽、`position_cap` A/C 合并），删除旧 `drawdown_buy`；v0.11 移除 `rule_grid` 的 `cat_over` 买入阻断；v0.13.2 起 `rule_grid` 不再按 `max_weight` 拦截/削减档位，`active_review` 超上限动作为 `active_cap_alert` 提醒。
   - `backend/presenters.py`：信号展示唯一来源（新增网格/主动复核规则与动作文案；v0.13.2 新增 `active_cap_alert` 标签，保留旧 `active_trim` 兼容历史信号）。
@@ -64,16 +64,16 @@
   - `backend/status.py`：`build_data_status`，净值/估值/任务/报告/待确认/备份状态，输出 `overall/items/issues`，纯只读。
   - `backend/backup.py`：`create_backup / inspect_backup / restore_backup`，SQLite 一致性快照 + 配置 zip + sha256 manifest；恢复前校验并自动 `pre-restore` 备份、原子替换；CLI `backup / restore` 与 `GET /api/backup`。
   - `backend/strategy.py` / `rules.py`：v0.13.2 起买入金额只受显式 `budget_yuan` 成本预算约束，未配置预算时不再用 `max_weight` 推导或截断；`max_weight` 只生成独立 `position_alert`；`rule_grid` 不再按上限拦截/削减档位；逐只仍输出 `what_if`；2026-12-25 起网格 `levels[]` 增加 `sell_nav`（对应档位买入后反弹一格卖出线），顶层增加 `grid_open_levels`，并输出 `fund_type / fund_type_label / fund_subtype_label`。
-- 代码目录：`backend/`（23 个 .py，含 `fetch/`）、`frontend/{index.html,styles.css,app.js}`（0 外部 URL）、`tests/test_core.py`（52 例）+ `tests/test_v012.py`（22 例）+ `tests/test_v013.py`（2 例）+ `tests/test_trigger_events.py`（7 例，共 83 例）、`scripts/`、`config/`。
+- 代码目录：`backend/`（23 个 .py，含 `fetch/`）、`frontend/{index.html,styles.css,app.js}`（0 外部 URL）、`tests/` 共 108 例离线测试（`test_core.py` + `test_v012.py` + `test_v013.py` + `test_trigger_events.py` + `test_v014.py`）、`scripts/`、`config/`。
 - 计划任务 `FundSentinel`：每天 21:20 执行 `E:\fund_platform\scripts\daily.bat`（`python -m backend daily`，无需重新注册）。
 - 桌面快捷方式 `基金哨兵看板.lnk` → `scripts/start_dashboard.bat`（`python -m backend serve`）。
-- 看板本地服务：`python -m backend serve`（端口 8765，当前单一进程 PID 39492，2026-12-25 重启加载事件回补代码）；前端每次请求读取最新 `frontend/` 文件；后端字段变化需重启服务；静态快照需 `python -m backend dashboard` 重新生成。
+- 看板本地服务：`python -m backend serve`（端口 8765，当前单一进程 PID 11936，2026-12-26 重启加载 v0.14.2 动态触发窗口代码；`/api/overview` ok=true / live=true，018957 中航机遇领航混合C 仍为旧策略“按计划等待触发”，事件表仍 48 条）；前端每次请求读取最新 `frontend/` 文件；后端字段变化需重启服务；静态快照需 `python -m backend dashboard` 重新生成。
 
 ## 4. 运行与验证命令
 
 ```powershell
 Set-Location E:\fund_platform
-python -m unittest discover -s tests -v    # 83 个离线测试
+python -m unittest discover -s tests -v    # 108 个离线测试
 python -m backend status                   # 配置/数据库/持仓概况
 python -m backend update                   # 抓净值 + 估值（约 40 秒，需外网）
 python -m backend check                    # 跑规则
@@ -83,6 +83,11 @@ python -m backend backup                   # 备份数据库+本地配置到 bac
 python -m backend restore <zip> --yes      # 校验并恢复（自动 pre-restore 备份）
 python -m backend serve                    # 本地看板 127.0.0.1:8765
 ```
+
+本轮 2026-12-26 v0.14.2 验证（触发事件回补/实时评估动态窗口）：
+- `python -m compileall -q backend tests` 通过；`python -m unittest discover -s tests -q`：108 例全部通过（新增 2 例：MA250 回补预热窗口、MA250 长确认日动态评估；另修复 DCA 测试依赖系统日期的断言）。
+- 真实库只读回放 018957 中航机遇领航混合C 外部 AI 第二版试点 3 条卖出触发（未写入真实 `config/strategy.yaml` / 数据库）：YAML 字段校验通过，`lint` 对 018957 无 error/warn；当前动作 `hold / 按计划等待触发 / 0.00 元`；`ma_below ma=250 days=5` 按修复后的 351 条窗口在 90 天回补范围内只识别出 2026-10-14（净值 3.7233、MA250 4.0844），修复前会被误记为 2026-12-16/12-17 并每日漂移。
+- 本次未改真实策略配置、未改真实库事件（重启看板并请求 `/api/overview` 后事件仍 48 条）；本地 8765 服务已重启为 PID 11936 加载 v0.14.2 代码，首页 200、`/api/overview` ok=true / live=true。
 
 本轮 2026-12-25 策略触发事件回补验证：
 - `node --check frontend/app.js`、`python -m compileall -q backend tests`、`python -m unittest discover -s tests -q`：83 例全部通过（新增 `tests/test_trigger_events.py` 7 例）。
