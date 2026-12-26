@@ -33,7 +33,7 @@
 | 已入库净值 | 33 / 33 只，43,431 条 |
 | 指数估值快照 | 63 个指数，最新日期 2026-12-24 |
 | 累计信号 | 13 条（最新信号日 2026-12-23；真实库尚未用新规则重跑，现有记录来自旧 5 规则，用户下次 `update + check` / `daily` 后按新日期生成新信号） |
-| 策略触发事件 `strategy_trigger_event` | 48 条，覆盖 14 只基金（2026-12-25 首次打开新版看板时幂等回补最近 90 天；最新净值日 12-24 当日事件 1 条：024203 突破1.36（20日高）） |
+| 策略触发事件 `strategy_trigger_event` | 49 条，覆盖 15 只基金（2026-12-25 首次回补 48 条；2026-12-26 落地 018957 中航机遇领航混合C 新策略后幂等补记其 2026-10-09 历史触发 1 条） |
 | 总市值 / 成本 / 浮盈亏 | 本地 `python -m backend status` 查看（不入库） |
 | 在途金额 | 存在若干笔在途（计入市值但不随净值波动，金额本地查看） |
 | 交易流水 `txn` | 6 条有效流水（12-23 四笔买入按昨日净值自动确认，12-24 两笔买入保持在途；`txn` 已幂等新增 `fee_rate` 列，历史行未改写；明细金额/份额不入库） |
@@ -41,7 +41,7 @@
 
 大类占比（本机 2026-12-25 快照）：`category_targets` 已按用户 2026-12-25 确认更新为 债券 49.21%（含独立债基安全垫，金额仅本地）、宽基与价值 18.29%、海外 QDII 18.96%、行业主题 6.77%、黄金 6.77%；同时将 023918 自由现金流、022720 港股通央企红利从行业主题归入“宽基与价值”，两类汇总口径与目标一致。当前债券接近目标带、海外接近均衡，行业主题仍超配，宽基与价值、黄金仍低配；具体金额与占比见本地日报/看板。
 
-当前真实策略快照（2026-12-25 净值，v0.14.2）：33 只基金均有逐只策略建议；`max_weight` 对所有角色只产生独立 `position_alert`，不覆盖主结论、不自动减仓、不阻断/截断买入；未配置 `budget_yuan` 的基金 `budget_basis="none"`；**`budget_yuan` 是总持仓成本预算（已占用 = 叠加流水后的有效持仓成本，不是新增资金），lint L12 会拦截 `budget_yuan ≤ 有效成本`（买入全被拦截，error）与剩余预算不足买入合计（warn）**；`dossier` 证据包第 1 节统一使用有效持仓份额/成本，第 5 节写明预算口径与“label/buy_rule/review_triggers 不参与执行、人工闸门不能写进 trigger”的执行口径。018957 中航机遇领航混合C 主结论为“按计划等待触发”；3 只限购 QDII 为 `dca_limited` 且无网格；主动基金不网格。动作分布/金额/预算以实时看板为准，不写入仓库文档。真实配置 `python -m backend lint` 为 error 0 / warn 101（L11 同质化 16/19 用 `nav_above`）；`dossier --all` 已重新生成 33 份证据包（`reports/` 忽略）；真实库本轮未改净值/交易/信号。
+当前真实策略快照（2026-12-25 净值，v0.14.2）：33 只基金均有逐只策略建议；`max_weight` 对所有角色只产生独立 `position_alert`，不覆盖主结论、不自动减仓、不阻断/截断买入；未配置 `budget_yuan` 的基金 `budget_basis="none"`；**`budget_yuan` 是总持仓成本预算（已占用 = 叠加流水后的有效持仓成本，不是新增资金），lint L12 会拦截 `budget_yuan ≤ 有效成本`（买入全被拦截，error）与剩余预算不足买入合计（warn）**；`dossier` 证据包第 1 节统一使用有效持仓份额/成本，第 5 节写明预算口径与“label/buy_rule/review_triggers 不参与执行、人工闸门不能写进 trigger”的执行口径。018957 中航机遇领航混合C 已于 2026-12-26 切换为“不摊薄、反弹分批减仓、破MA60清余仓”的本地策略（三档卖出已配置；右侧两档买入待 2026Q4 季报确认后手动添加，金额仅本地），当前主结论仍为“按计划等待触发”；3 只限购 QDII 为 `dca_limited` 且无网格；主动基金不网格。动作分布/金额/预算以实时看板为准，不写入仓库文档。真实配置 `python -m backend lint` 为 error 0 / warn 97（018957 无告警；L11 同质化 16/19 用 `nav_above` 仍在）；`dossier --all` 已重新生成 33 份证据包（`reports/` 忽略）；真实库本轮未改净值/交易/信号。
 
 ## 3. 架构与文档现状（v0.13.2 + 前端体验优化 + 策略触发事件回补）
 
@@ -67,7 +67,7 @@
 - 代码目录：`backend/`（23 个 .py，含 `fetch/`）、`frontend/{index.html,styles.css,app.js}`（0 外部 URL）、`tests/` 共 108 例离线测试（`test_core.py` + `test_v012.py` + `test_v013.py` + `test_trigger_events.py` + `test_v014.py`）、`scripts/`、`config/`。
 - 计划任务 `FundSentinel`：每天 21:20 执行 `E:\fund_platform\scripts\daily.bat`（`python -m backend daily`，无需重新注册）。
 - 桌面快捷方式 `基金哨兵看板.lnk` → `scripts/start_dashboard.bat`（`python -m backend serve`）。
-- 看板本地服务：`python -m backend serve`（端口 8765，当前单一进程 PID 11936，2026-12-26 重启加载 v0.14.2 动态触发窗口代码；`/api/overview` ok=true / live=true，018957 中航机遇领航混合C 仍为旧策略“按计划等待触发”，事件表仍 48 条）；前端每次请求读取最新 `frontend/` 文件；后端字段变化需重启服务；静态快照需 `python -m backend dashboard` 重新生成。
+- 看板本地服务：`python -m backend serve`（端口 8765，当前单一进程 PID 11936，2026-12-26 重启加载 v0.14.2 动态触发窗口代码；`/api/overview` ok=true / live=true，018957 中航机遇领航混合C 已读取新策略“按计划等待触发”，事件表 49 条）；前端每次请求读取最新 `frontend/` 文件；后端字段变化需重启服务；策略配置每次请求重新读取无需重启；静态快照需 `python -m backend dashboard` 重新生成。
 
 ## 4. 运行与验证命令
 
@@ -83,6 +83,11 @@ python -m backend backup                   # 备份数据库+本地配置到 bac
 python -m backend restore <zip> --yes      # 校验并恢复（自动 pre-restore 备份）
 python -m backend serve                    # 本地看板 127.0.0.1:8765
 ```
+
+本轮 2026-12-26 018957 中航机遇领航混合C 本地策略落地（仅本地配置，未入库）：
+- 写入前先备份数据库与本地配置到 `backups/fund-sentinel-20261226-135001.zip`；随后更新真实 `config/strategy.yaml` 的 018957 条目：`rule_family=rebound_tranche`、`as_of=2026-12-25`、预算设为有效成本+计划新增（金额仅本地）；三档卖出为 250 日低点反弹 30% 卖 50%、反弹 50% 再卖剩余 50%、重新站上 MA60 后连续 5 日跌破清余仓；当前不配置自动买入，待 2026Q4 季报确认后再手动添加 MA60/MA120 各站稳 5 日的右侧两档买入。
+- 验收：`python -m backend lint` error 0 / warn 97，018957 无任何 error/warn；`python -m backend dossier 018957` 重生成证据包；`build_strategies` 只读回放与 `GET /api/overview` 均显示当前动作 `hold / 按计划等待触发 / 0 元`，仓位上限仍只做提醒；`/api/overview` 按新配置幂等补记 018957 一条历史触发（2026-10-09，ma_below MA60 5 日，净值 3.9413 / 阈值 4.4691），事件总数 49，不产生当日动作。
+- 正确性边界：买入规则因依赖人工季报确认，未伪装成自动 trigger；S1/S2 触发价随 250 日滚动低点动态变化；S3 当前处于“已跌破（已触发过）”状态，不追卖，只有重新站上 MA60 后再连续 5 日跌破才重新触发；历史触发仅作记录，不是今日操作指令。
 
 本轮 2026-12-26 v0.14.2 验证（触发事件回补/实时评估动态窗口）：
 - `python -m compileall -q backend tests` 通过；`python -m unittest discover -s tests -q`：108 例全部通过（新增 2 例：MA250 回补预热窗口、MA250 长确认日动态评估；另修复 DCA 测试依赖系统日期的断言）。
